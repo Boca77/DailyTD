@@ -1,0 +1,216 @@
+# Daily Keep — Design Doc (v0.1)
+
+A daily tower defense game in isometric pixel art. Every day there is one new siege, the same for every player. You get **5 tries** to set your best score.
+
+---
+
+## 1. Vision
+
+- **Short daily sessions:** one map a day, 5 attempts, 2–5 minutes per attempt.
+- **The page is the world:** no game box inside a web page. The kingdom fills the whole browser window, and every piece of UI looks like part of that world (inspired by the full-page presentation of krillion.io).
+- **Your sky, your kingdom:** the weather and time of day in the scene match the player's real local weather.
+- **Fair:** every player gets the same map, waves and rules. Weather is cosmetic only.
+
+---
+
+## 2. Visual style
+
+| Element | Direction |
+|---|---|
+| Projection | Isometric 2:1 pixel art (2.5D), fixed camera |
+| Pixel scale | Art drawn at 1x and scaled by a whole number (2x/3x/4x) to fit the screen. Crisp, no smoothing |
+| Depth tricks | Tall towers, drop shadows, raised road and plots, parallax clouds, sorting by y position |
+| Overlay | Subtle CRT scanlines and a soft vignette over the whole page |
+| Font | Pixel / monospace font with wide letter spacing for labels ("DEPTH"-style small caps) |
+| HUD | Small dark rounded pixel panels with bright accent numbers, kept to the corners |
+| Motion | The world is always alive: clouds drift, banners wave, smoke rises, torches flicker |
+
+### Page layout (portrait first, also works in landscape)
+
+```
+┌──────────────────────────────┐
+│ [GOLD 120]  ■■■□□  [SCORE 0] │  ← HUD panels; ■ = tries left (banners)
+│ ☰                        🔊  │
+│      ☁        SKY      ☀/🌧   │  ← weather layer (real local weather)
+│    ⛰  enemy spawn (pass)     │
+│      ╲╲  road winds down ╱╱   │
+│        ╱╱   tower plots ╲╲    │  ← battlefield (isometric)
+│          ╲╲          ╱╱       │
+│            🏰  THE KEEP        │
+│  village / fields / river    │
+├──────────────────────────────┤
+│        [ DEFEND  ▶ ]         │  ← main action, bottom center
+└──────────────────────────────┘
+```
+
+- The road comes **down the screen** from mountains or a gate at the top to the keep at the bottom. This suits portrait phones and gives the same top-to-bottom flow as the reference.
+- On desktop the same scene is wider, with more scenery on both sides and the playfield centered.
+- A thin wave ruler runs down the right edge (`W1 … W10`) to show progress, like a depth gauge.
+
+### UI built into the world
+
+| Function | In-world form |
+|---|---|
+| Today's siege (date, region, #) | Parchment notice nailed to a signpost |
+| 5 tries | 5 banners on the keep wall; each lost try lowers one |
+| Start / next wave | Bottom button styled as an iron-bound plank: `DEFEND ▶` |
+| Build menu | Small wooden popup next to the tapped plot |
+| Results / share | Royal proclamation scroll that unrolls |
+| Weather info | Herald line: "Rain over the kingdom today" |
+| Settings / sound | Tiny corner icons (☰, 🔊) |
+
+Screen changes are camera moves (pan or zoom) inside one continuous world, never hard page loads.
+
+---
+
+## 3. Core loop
+
+1. Open the page and see today's kingdom, the notice and the remaining banners.
+2. Tap `DEFEND` to start an attempt with the starting gold.
+3. Build or upgrade towers on fixed plots, then start a wave (or wait for the timer).
+4. Survive 10 waves (wave 10 is a boss), or the keep falls.
+5. The scroll shows this attempt's score, your best score today and tries left.
+6. Share an emoji result card, for example:
+   ```
+   Daily Keep #142 🌧  4/5 tries
+   🏰 Best: 18,420
+   🟩🟩🟩🟩🟩🟩🟩🟨🟥⬛
+   ```
+
+---
+
+## 4. Daily system (no database)
+
+- **Seed:** the player's local date, `YYYY-MM-DD`, hashed into a PRNG seed (e.g. mulberry32). Everyone on the same date gets the same siege.
+- **Siege number:** days since launch day.
+- **Saved data:** `localStorage` only, under a key such as `dailykeep:v1:<date>` → `{ triesUsed, bestScore, attempts: [...] }`.
+- **Tries:** an attempt counts the moment it starts, so refreshing doesn't give a free retry.
+- Streaks and stats (days played, best ever) are also kept in `localStorage`.
+- Leaderboards and anti-cheat are out of scope until there is a backend.
+
+---
+
+## 5. Daily map generation
+
+Generated from the seed and checked for playability:
+
+- **Region (biome) of the day:** Forest Village, Snowy Pass, Desert Oasis, Swamp Hollow, Cliff Castle. This decides the tile set and decorations only.
+- **Grid:** about 9 × 15 isometric tiles in portrait.
+- **Road:** a seeded random walk from the spawn at the top to the keep at the bottom, with limits on minimum and maximum length and on the number of turns.
+- **Tower plots:** 8–14 fixed plots next to the road. Tiles that see the most of the road get priority, so plot placement is part of the daily puzzle.
+- **Daily modifier (optional, one per day):** for example "Goblin Rush" (more fast enemies) or "Lean Treasury" (−20% starting gold).
+- **Checks:** reject and regenerate if the road is too short or too long, or if there are too few plots.
+
+---
+
+## 6. Towers (v1)
+
+| Tower | Role | Cost | Notes |
+|---|---|---|---|
+| Archer Tower | Fast single target | 50 | Can hit flying enemies |
+| Mage Spire | Area damage | 90 | Cannot hit flying enemies |
+| Frost Shrine | Slow | 70 | Small damage, slows by 40% |
+| Ballista | Long-range sniper | 120 | Bonus damage against armor |
+| Barracks | Blocker | 80 | 2 soldiers hold the road; ground enemies only |
+
+Each tower has 2 upgrade levels. Selling refunds 70%.
+
+## 7. Enemies (v1)
+
+| Enemy | Trait |
+|---|---|
+| Goblin | Fast, low health |
+| Orc | Slow, lots of health |
+| Shield Bearer | Armored (reduces non-Ballista damage) |
+| Bat | Flies over blockers |
+| Boss: Troll (wave 10) | Huge health, stuns a tower when hit |
+
+The wave mix comes from the seed and an overall difficulty budget per wave.
+
+## 8. Scoring
+
+```
+score = Σ(enemy kill value)
+      + wave clear bonus × wave number
+      + keep HP left × 100
+      + gold left × 1
+      + perfect bonus (no keep damage) 2,000
+```
+
+Losing still scores everything earned up to that point, so every try counts toward your best.
+
+---
+
+## 9. Weather and time of day
+
+- **Location:**
+  1. Approximate location from IP lookup, with no permission prompt (city-level).
+  2. Optional precise location from GPS (`navigator.geolocation`), offered behind a small "📍 use my location" button.
+  3. If both fail, use a fallback: clear sky and the device clock for time of day.
+- **Weather:** Open-Meteo `current` API (free, no key): `weather_code`, `is_day`, `temperature_2m`, `wind_speed_10m`.
+- **Mapping:**
+
+| Condition | Scene |
+|---|---|
+| Clear | Sun, light shimmer, birds |
+| Cloudy | More or darker clouds, flat lighting |
+| Rain / drizzle | Rain particles across the whole page, puddles, darker tint |
+| Thunderstorm | Rain plus lightning flashes |
+| Snow | Snow particles, white overlay on tiles |
+| Fog | Drifting fog layers over the world and the UI |
+| Night (`is_day = 0`) | Dark blue tint, lit torches and windows, stars |
+
+- **Gameplay effect:** none. Weather is visual only, to keep things fair.
+- **Privacy:** coordinates are rounded to about 0.1° and never stored. Only the resulting weather code is cached for 30 minutes.
+
+---
+
+## 10. Tech stack
+
+- **React + TypeScript + Vite.**
+- **World rendering:** one full-window `<canvas>` (2D context) with `imageSmoothingEnabled = false` and whole-number scaling. The game loop runs outside React, with a fixed timestep (`requestAnimationFrame`).
+- **UI:** React components layered over the canvas (HUD panels, notice, build menu, scroll). The game engine and React communicate through a small store (e.g. Zustand) or an event emitter.
+- **Effects:** weather particles and the CRT scanlines in the canvas or as CSS overlays.
+- **Storage:** `localStorage`. No backend, no database.
+- **Deploy:** any static host (GitHub Pages, Netlify, Vercel).
+
+```
+src/
+  engine/      game loop, entities, pathing, combat
+  daily/       seed, PRNG, map generation, wave generation
+  render/      iso projection, sprite atlas, depth sorting, particles
+  weather/     location, Open-Meteo client, scene mapping
+  ui/          React HUD and in-world components
+  storage/     localStorage persistence
+  assets/      sprites (placeholders → final art)
+```
+
+---
+
+## 11. Art pipeline (placeholders → generated sprites)
+
+- **v0:** placeholder art drawn in code (colored iso cubes and blocks, simple silhouettes), so gameplay can be built and tuned first.
+- **Later:** swap in real sprite sheets with no code changes, by following this spec:
+  - Tiles: 32×16 px iso diamond (tile surface), 32×24 including side depth.
+  - Towers: 32×48 px, anchor at bottom center, 3 levels each.
+  - Enemies: 16×16 px, 2 directions (down-left, down-right; mirrored for the others), 4-frame walk.
+  - Palette: a limited palette of about 32 colors shared across all art.
+  - Sprites are packed into an atlas with a JSON frame map.
+
+---
+
+## 12. Milestones
+
+1. **M0 — Skeleton:** Vite + React + TS app, full-window canvas, iso projection, placeholder tiles, CRT overlay.
+2. **M1 — Daily map:** seeded generation of the road, plots and region from the date.
+3. **M2 — Combat:** enemies follow the road, 5 towers, waves, keep HP, gold.
+4. **M3 — Daily rules:** 5 tries, scoring, results scroll, `localStorage`, share card.
+5. **M4 — Weather:** IP and GPS location → Open-Meteo → weather and night scenes.
+6. **M5 — Feel:** in-world UI polish, camera transitions, sound, mobile tuning.
+7. **M6 — Art:** replace placeholders with final sprites.
+
+## 13. Open questions
+
+- Daily reset: player's local midnight (like Wordle) or one global UTC time?
+- Should the share card use emoji wave squares, or a small screenshot?
+- Sound: chiptune music on by default, or off?
