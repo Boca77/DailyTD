@@ -17,7 +17,7 @@ A daily tower defense game in isometric pixel art. Every day there is one new si
 
 | Element | Direction |
 |---|---|
-| Projection | Isometric 2:1 pixel art (2.5D), fixed camera |
+| Projection | 3/4 top-down pixel art (2.5D), fixed camera. The map is a fixed 360×640 world, so every screen gets the same layout; extra screen space is filled with forest and sky |
 | Pixel scale | Art drawn at 1x and scaled by a whole number (2x/3x/4x) to fit the screen. Crisp, no smoothing |
 | Depth tricks | Tall towers, drop shadows, raised road and plots, parallax clouds, sorting by y position |
 | Overlay | Subtle CRT scanlines and a soft vignette over the whole page |
@@ -104,15 +104,17 @@ Generated from the seed and checked for playability:
 
 ---
 
-## 6. Towers (v1)
+## 6. Defenders (v1)
 
-| Tower | Role | Cost | Notes |
+Defenders are people placed on fixed spots beside the road, not buildings.
+
+| Defender | Role | Cost | Notes |
 |---|---|---|---|
-| Archer Tower | Fast single target | 50 | Hits ground and flying |
-| Mage Tower | Area damage (arcane bolt) | 90 | Splash damage, slow fire rate |
-| Ice Wizard | Slow + light damage | 70 | Slows by 40%; hits flying |
+| Archer | Fast single target | 70 | Hits ground and flying |
+| Mage | Arcane blast, splash | 100 | Ignores armour; ground only |
+| Ice Wizard | Slow + light damage | 80 | Slows 45–65%; hits flying |
 
-Each tower has 2 upgrade levels. Selling refunds 70%. More towers (Ballista, Barracks) can come after v1.
+Each has 3 levels. Dismissing refunds 70%. Exact numbers live in `src/game/config.ts`; `npm run simulate` runs a bot through a siege for balance checks.
 
 ## 7. Enemies (v1)
 
@@ -120,7 +122,7 @@ Each tower has 2 upgrade levels. Selling refunds 70%. More towers (Ballista, Bar
 |---|---|
 | Goblin | Fast, low health, comes in swarms |
 | Orc | Medium speed, armored, solid health |
-| Cyclops | Slow, huge health; its club smash briefly stuns the nearest tower |
+| Cyclops | Slow, heavy armour (arrows barely scratch it); its club smash stuns nearby defenders |
 | **Boss: Dragon** (final wave) | Flies, so it ignores the road and goes straight for the keep. Breathes fire on towers. Only Archer and Ice Wizard can hit it while airborne |
 
 The wave mix comes from the seed and an overall difficulty budget per wave.

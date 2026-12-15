@@ -1,11 +1,14 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { KingdomScene, type Mood } from './render/kingdomScene';
+import { Game } from './game/game';
+import { today } from './game/daily';
+import { TRIES_PER_DAY } from './game/config';
+import { beginAttempt, finishAttempt, loadDay, type DayRecord } from './game/storage';
 import { Hud } from './ui/Hud';
-
-function todaySeed(): number {
-  const d = new Date();
-  return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
-}
+import { BottomBar } from './ui/BottomBar';
+import { BuildMenu } from './ui/BuildMenu';
+import { Notice } from './ui/Notice';
+import { Results } from './ui/Results';
 
 /** Mood from ?time=day|dusk|night, otherwise from the local clock. Weather will refine this. */
 function currentMood(): Mood {
@@ -16,19 +19,61 @@ function currentMood(): Mood {
 }
 
 export function App() {
+  const daily = useMemo(() => today(), []);
+  const game = useMemo(() => new Game(daily.seed), [daily.seed]);
+  const snap = useSyncExternalStore(game.subscribe, game.getSnapshot);
+  const [record, setRecord] = useState<DayRecord>(() => loadDay(daily.key));
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const sceneRef = useRef<KingdomScene | null>(null);
+  const triesLeft = TRIES_PER_DAY - record.triesUsed;
+  // banners on the keep: the current try still flies while you play it
+  const playing = snap.phase === 'build' || snap.phase === 'wave';
+  const bannersUp = triesLeft + (playing ? 1 : 0);
 
   useEffect(() => {
-    const scene = new KingdomScene(canvasRef.current!, todaySeed(), currentMood());
+    if (import.meta.env.DEV) (window as unknown as { __game: Game }).__game = game;
+  }, [game]);
+
+  useEffect(() => {
+    const scene = new KingdomScene(canvasRef.current!, game, currentMood());
+    sceneRef.current = scene;
     scene.start();
     return () => scene.stop();
-  }, []);
+  }, [game]);
+
+  useEffect(() => {
+    if (sceneRef.current) sceneRef.current.triesLeft = bannersUp;
+  }, [bannersUp]);
+
+  useEffect(() => {
+    game.onFinish = (r) => setRecord(finishAttempt(daily.key, { score: r.score, won: r.won, wave: r.wave, hp: r.hp }));
+  }, [game, daily.key]);
+
+  const startAttempt = useCallback(() => {
+    if (loadDay(daily.key).triesUsed >= TRIES_PER_DAY) return;
+    setRecord(beginAttempt(daily.key));
+    game.startAttempt();
+  }, [game, daily.key]);
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (!sceneRef.current || !game.canAct()) return;
+    const spot = sceneRef.current.pick(e.clientX, e.clientY);
+    game.select(spot === game.selectedSpot ? null : spot);
+  };
+
+  const anchor = snap.selectedSpot !== null && sceneRef.current ? sceneRef.current.spotToClient(snap.selectedSpot) : null;
 
   return (
-    <div className="world">
+    <div className="world" onPointerDown={onPointerDown}>
       <canvas ref={canvasRef} className="world-canvas" />
-      <Hud gold={120} score={0} triesLeft={5} wave={1} waves={10} />
       <div className="crt" aria-hidden />
+      <Hud snap={snap} triesLeft={bannersUp} siege={daily.siege} />
+      {snap.phase === 'ready' && <Notice daily={daily} record={record} triesLeft={triesLeft} />}
+      {anchor && snap.selectedSpot !== null && <BuildMenu game={game} spot={snap.selectedSpot} gold={snap.gold} anchor={anchor} />}
+      {(snap.phase === 'won' || snap.phase === 'lost') && snap.result && (
+        <Results result={snap.result} record={record} daily={daily} triesLeft={triesLeft} onRetry={startAttempt} />
+      )}
+      <BottomBar game={game} snap={snap} triesLeft={triesLeft} onStart={startAttempt} />
     </div>
   );
 }
