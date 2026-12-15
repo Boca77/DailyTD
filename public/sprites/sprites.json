@@ -1,77 +1,98 @@
 {
   "archer": {
-    "frameWidth": 32,
-    "frameHeight": 58,
+    "frameWidth": 34,
+    "frameHeight": 44,
+    "frames": 4,
+    "frameMs": 320,
+    "kind": "defender"
+  },
+  "archer_attack": {
+    "frameWidth": 34,
+    "frameHeight": 44,
     "frames": 2,
-    "frameMs": 400,
-    "kind": "tower"
+    "frameMs": 180,
+    "kind": "defender"
   },
   "mage": {
-    "frameWidth": 32,
-    "frameHeight": 62,
+    "frameWidth": 36,
+    "frameHeight": 48,
     "frames": 4,
-    "frameMs": 220,
-    "kind": "tower"
+    "frameMs": 300,
+    "kind": "defender"
+  },
+  "mage_attack": {
+    "frameWidth": 36,
+    "frameHeight": 48,
+    "frames": 2,
+    "frameMs": 160,
+    "kind": "defender"
   },
   "icewizard": {
-    "frameWidth": 32,
-    "frameHeight": 56,
+    "frameWidth": 38,
+    "frameHeight": 54,
     "frames": 4,
-    "frameMs": 260,
-    "kind": "tower"
+    "frameMs": 340,
+    "kind": "defender"
+  },
+  "icewizard_attack": {
+    "frameWidth": 38,
+    "frameHeight": 54,
+    "frames": 2,
+    "frameMs": 160,
+    "kind": "defender"
   },
   "goblin": {
-    "frameWidth": 20,
-    "frameHeight": 20,
+    "frameWidth": 28,
+    "frameHeight": 28,
     "frames": 4,
     "frameMs": 110,
     "kind": "enemy"
   },
   "orc": {
-    "frameWidth": 26,
-    "frameHeight": 26,
+    "frameWidth": 38,
+    "frameHeight": 38,
     "frames": 4,
     "frameMs": 160,
     "kind": "enemy"
   },
   "cyclops": {
-    "frameWidth": 34,
-    "frameHeight": 40,
+    "frameWidth": 52,
+    "frameHeight": 62,
     "frames": 4,
     "frameMs": 220,
     "kind": "enemy"
   },
   "dragon": {
-    "frameWidth": 66,
-    "frameHeight": 50,
+    "frameWidth": 109,
+    "frameHeight": 83,
     "frames": 4,
     "frameMs": 140,
     "kind": "boss"
   },
   "arrow": {
-    "frameWidth": 10,
+    "frameWidth": 12,
     "frameHeight": 3,
     "frames": 1,
     "frameMs": 1000,
     "kind": "projectile"
   },
   "magicBolt": {
-    "frameWidth": 9,
-    "frameHeight": 9,
+    "frameWidth": 11,
+    "frameHeight": 11,
     "frames": 2,
     "frameMs": 100,
     "kind": "projectile"
   },
   "iceShard": {
-    "frameWidth": 9,
+    "frameWidth": 11,
     "frameHeight": 5,
     "frames": 1,
     "frameMs": 1000,
     "kind": "projectile"
   },
   "fireball": {
-    "frameWidth": 12,
-    "frameHeight": 9,
+    "frameWidth": 16,
+    "frameHeight": 11,
     "frames": 2,
     "frameMs": 100,
     "kind": "projectile"

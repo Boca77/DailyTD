@@ -211,3 +211,103 @@ export function rng(seed: number): () => number {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+
+// ------------------------------------------------------------------ v2 helpers
+
+/** 4x4 Bayer matrix, values in [0, 1). Used for ordered dithering. */
+const BAYER4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => v / 16);
+export function bayer(x: number, y: number): number {
+  return BAYER4[((y & 3) << 2) | (x & 3)];
+}
+
+/**
+ * Pick a tone from a ramp (light -> dark) for a continuous value t in [0, 1]
+ * (0 = lightest), dithering between neighbouring tones.
+ */
+export function ditherPick(ramp: Ramp, t: number, x: number, y: number, strength = 1): string {
+  const n = ramp.length;
+  const v = Math.max(0, Math.min(1, t)) * (n - 1) + (bayer(x, y) - 0.5) * strength;
+  return ramp[Math.max(0, Math.min(n - 1, Math.round(v)))];
+}
+
+/** Seeded 2D value noise in [0, 1]. */
+export function makeNoise(seed: number): (x: number, y: number) => number {
+  const perm = new Uint8Array(512);
+  const r = rng(seed);
+  const p = Array.from({ length: 256 }, (_, i) => i);
+  for (let i = 255; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [p[i], p[j]] = [p[j], p[i]]; }
+  for (let i = 0; i < 512; i++) perm[i] = p[i & 255];
+  const val = (ix: number, iy: number) => perm[(perm[ix & 255] + iy) & 511] / 255;
+  const fade = (t: number) => t * t * (3 - 2 * t);
+  return (x, y) => {
+    const ix = Math.floor(x), iy = Math.floor(y);
+    const fx = fade(x - ix), fy = fade(y - iy);
+    const a = val(ix, iy), b = val(ix + 1, iy), c = val(ix, iy + 1), d = val(ix + 1, iy + 1);
+    return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+  };
+}
+
+export function fbm(noise: (x: number, y: number) => number, x: number, y: number, octaves = 4): number {
+  let sum = 0, amp = 0.5, f = 1, norm = 0;
+  for (let i = 0; i < octaves; i++) { sum += noise(x * f, y * f) * amp; norm += amp; amp *= 0.5; f *= 2; }
+  return sum / norm;
+}
+
+/** Mix two hex colours (t = 0 -> a, 1 -> b). */
+export function mix(a: string, b: string, t: number): string {
+  const [r1, g1, b1] = hexToRgba(a);
+  const [r2, g2, b2] = hexToRgba(b);
+  const h = (v: number) => Math.round(v).toString(16).padStart(2, '0');
+  return `#${h(r1 + (r2 - r1) * t)}${h(g1 + (g2 - g1) * t)}${h(b1 + (b2 - b1) * t)}`;
+}
+
+/** Darken toward a cool purple-blue, the way painters shade (hue-shifted). */
+export function shadeOf(c: string, t = 0.5): string {
+  return mix(c, '#141028', t);
+}
+
+/**
+ * Selective outline: each empty pixel next to the sprite takes a darker,
+ * cooler version of the neighbouring colour instead of flat black.
+ */
+export function selectiveOutline(pc: PixelCanvas, amount = 0.62, skipTop = false): void {
+  const src = pc.data.slice();
+  const at = (x: number, y: number) => (x >= 0 && y >= 0 && x < pc.w && y < pc.h ? src[y * pc.w + x] : null);
+  for (let y = 0; y < pc.h; y++) {
+    for (let x = 0; x < pc.w; x++) {
+      if (src[y * pc.w + x] !== null) continue;
+      const n = at(x, y - 1) ?? at(x - 1, y) ?? at(x + 1, y) ?? (skipTop ? null : at(x, y + 1));
+      if (n) pc.data[y * pc.w + x] = shadeOf(n, amount);
+    }
+  }
+}
+
+/** A sprite plus the pixels that glow in the dark and the lights it casts. */
+export type Light = { x: number; y: number; r: number; color: string };
+export class LitCanvas extends PixelCanvas {
+  emissive: PixelCanvas;
+  lights: Light[] = [];
+  constructor(w: number, h: number) {
+    super(w, h);
+    this.emissive = new PixelCanvas(w, h);
+  }
+  /** Set a pixel that stays bright at night. */
+  glow(x: number, y: number, c: string): void {
+    this.set(x, y, c);
+    this.emissive.set(x, y, c);
+  }
+  glowRect(x: number, y: number, w: number, h: number, c: string): void {
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) this.glow(x + i, y + j, c);
+  }
+  light(x: number, y: number, r: number, color: string): void {
+    this.lights.push({ x, y, r, color });
+  }
+  /** Mirror including emissive pixels and lights. */
+  flippedLit(): LitCanvas {
+    const out = new LitCanvas(this.w, this.h);
+    out.paste(this, 0, 0, true);
+    out.emissive.paste(this.emissive, 0, 0, true);
+    out.lights = this.lights.map((l) => ({ ...l, x: this.w - 1 - l.x }));
+    return out;
+  }
+}
