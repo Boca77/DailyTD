@@ -1,0 +1,79 @@
+{
+  "archer": {
+    "frameWidth": 32,
+    "frameHeight": 58,
+    "frames": 2,
+    "frameMs": 400,
+    "kind": "tower"
+  },
+  "mage": {
+    "frameWidth": 32,
+    "frameHeight": 62,
+    "frames": 4,
+    "frameMs": 220,
+    "kind": "tower"
+  },
+  "icewizard": {
+    "frameWidth": 32,
+    "frameHeight": 56,
+    "frames": 4,
+    "frameMs": 260,
+    "kind": "tower"
+  },
+  "goblin": {
+    "frameWidth": 20,
+    "frameHeight": 20,
+    "frames": 4,
+    "frameMs": 110,
+    "kind": "enemy"
+  },
+  "orc": {
+    "frameWidth": 26,
+    "frameHeight": 26,
+    "frames": 4,
+    "frameMs": 160,
+    "kind": "enemy"
+  },
+  "cyclops": {
+    "frameWidth": 34,
+    "frameHeight": 40,
+    "frames": 4,
+    "frameMs": 220,
+    "kind": "enemy"
+  },
+  "dragon": {
+    "frameWidth": 66,
+    "frameHeight": 50,
+    "frames": 4,
+    "frameMs": 140,
+    "kind": "boss"
+  },
+  "arrow": {
+    "frameWidth": 10,
+    "frameHeight": 3,
+    "frames": 1,
+    "frameMs": 1000,
+    "kind": "projectile"
+  },
+  "magicBolt": {
+    "frameWidth": 9,
+    "frameHeight": 9,
+    "frames": 2,
+    "frameMs": 100,
+    "kind": "projectile"
+  },
+  "iceShard": {
+    "frameWidth": 9,
+    "frameHeight": 5,
+    "frames": 1,
+    "frameMs": 1000,
+    "kind": "projectile"
+  },
+  "fireball": {
+    "frameWidth": 12,
+    "frameHeight": 9,
+    "frames": 2,
+    "frameMs": 100,
+    "kind": "projectile"
+  }
+}

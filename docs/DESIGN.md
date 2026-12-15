@@ -82,6 +82,7 @@ Screen changes are camera moves (pan or zoom) inside one continuous world, never
 ## 4. Daily system (no database)
 
 - **Seed:** the player's local date, `YYYY-MM-DD`, hashed into a PRNG seed (e.g. mulberry32). Everyone on the same date gets the same siege.
+- **Reset:** at the player's local midnight, like Wordle.
 - **Siege number:** days since launch day.
 - **Saved data:** `localStorage` only, under a key such as `dailykeep:v1:<date>` → `{ triesUsed, bestScore, attempts: [...] }`.
 - **Tries:** an attempt counts the moment it starts, so refreshing doesn't give a free retry.
@@ -107,23 +108,20 @@ Generated from the seed and checked for playability:
 
 | Tower | Role | Cost | Notes |
 |---|---|---|---|
-| Archer Tower | Fast single target | 50 | Can hit flying enemies |
-| Mage Spire | Area damage | 90 | Cannot hit flying enemies |
-| Frost Shrine | Slow | 70 | Small damage, slows by 40% |
-| Ballista | Long-range sniper | 120 | Bonus damage against armor |
-| Barracks | Blocker | 80 | 2 soldiers hold the road; ground enemies only |
+| Archer Tower | Fast single target | 50 | Hits ground and flying |
+| Mage Tower | Area damage (arcane bolt) | 90 | Splash damage, slow fire rate |
+| Ice Wizard | Slow + light damage | 70 | Slows by 40%; hits flying |
 
-Each tower has 2 upgrade levels. Selling refunds 70%.
+Each tower has 2 upgrade levels. Selling refunds 70%. More towers (Ballista, Barracks) can come after v1.
 
 ## 7. Enemies (v1)
 
 | Enemy | Trait |
 |---|---|
-| Goblin | Fast, low health |
-| Orc | Slow, lots of health |
-| Shield Bearer | Armored (reduces non-Ballista damage) |
-| Bat | Flies over blockers |
-| Boss: Troll (wave 10) | Huge health, stuns a tower when hit |
+| Goblin | Fast, low health, comes in swarms |
+| Orc | Medium speed, armored, solid health |
+| Cyclops | Slow, huge health; its club smash briefly stuns the nearest tower |
+| **Boss: Dragon** (final wave) | Flies, so it ignores the road and goes straight for the keep. Breathes fire on towers. Only Archer and Ice Wizard can hit it while airborne |
 
 The wave mix comes from the seed and an overall difficulty budget per wave.
 
@@ -189,7 +187,7 @@ src/
 
 ## 11. Art pipeline (placeholders → generated sprites)
 
-- **v0:** placeholder art drawn in code (colored iso cubes and blocks, simple silhouettes), so gameplay can be built and tuned first.
+- **v0 (now):** pixel art drawn in code (`src/art/`) with a shared palette, light from the upper left and automatic outlines. `npm run sprites` exports every sprite as a PNG strip to `public/sprites/` with `sprites.json` frame data.
 - **Later:** swap in real sprite sheets with no code changes, by following this spec:
   - Tiles: 32×16 px iso diamond (tile surface), 32×24 including side depth.
   - Towers: 32×48 px, anchor at bottom center, 3 levels each.
@@ -209,8 +207,11 @@ src/
 6. **M5 — Feel:** in-world UI polish, camera transitions, sound, mobile tuning.
 7. **M6 — Art:** replace placeholders with final sprites.
 
-## 13. Open questions
+## 13. Decisions
 
-- Daily reset: player's local midnight (like Wordle) or one global UTC time?
+- Daily reset at the player's local midnight (like Wordle).
+- Chiptune music on by default, with a mute toggle in the corner.
+
+## 14. Open questions
+
 - Should the share card use emoji wave squares, or a small screenshot?
-- Sound: chiptune music on by default, or off?
