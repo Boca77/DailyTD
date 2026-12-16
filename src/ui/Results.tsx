@@ -4,7 +4,13 @@ import type { Daily } from '../game/daily';
 import type { DayRecord } from '../game/storage';
 import { KEEP_HP, TRIES_PER_DAY, WAVE_COUNT } from '../game/config';
 
-type Props = { result: Result; record: DayRecord; daily: Daily; triesLeft: number; onRetry: () => void };
+type Props = {
+  result: Result; record: DayRecord; daily: Daily; triesLeft: number;
+  onRetry: () => void;
+  /** Free practice round that is not saved (temporary). */
+  onReplay: () => void;
+  practice: boolean;
+};
 
 function shareText(daily: Daily, record: DayRecord): string {
   const best = record.attempts.reduce((a, b) => (b.score > a.score ? b : a), record.attempts[0]);
@@ -23,9 +29,9 @@ function shareText(daily: Daily, record: DayRecord): string {
   ].join('\n');
 }
 
-export function Results({ result, record, daily, triesLeft, onRetry }: Props) {
+export function Results({ result, record, daily, triesLeft, onRetry, onReplay, practice }: Props) {
   const [copied, setCopied] = useState(false);
-  const isBest = result.score >= record.best;
+  const isBest = !practice && result.score >= record.best;
   const share = async () => {
     const text = shareText(daily, record);
     try {
@@ -48,14 +54,21 @@ export function Results({ result, record, daily, triesLeft, onRetry }: Props) {
             <tr className="total"><td>Score</td><td>{result.score.toLocaleString()}</td></tr>
           </tbody>
         </table>
-        <div className="scroll-best">{isBest ? '★ New best today' : `Best today: ${record.best.toLocaleString()}`}</div>
+        <div className="scroll-best">
+          {practice ? 'Practice round · not counted' : isBest ? '★ New best today' : `Best today: ${record.best.toLocaleString()}`}
+        </div>
         <div className="scroll-actions">
           {triesLeft > 0 ? (
             <button className="action" onClick={onRetry}>Try again ({triesLeft} left)</button>
           ) : (
             <div className="bar-note">No tries left today</div>
           )}
-          <button className="action ghost" onClick={share}>{copied ? 'Copied!' : 'Share'}</button>
+          <button className="action ghost" onClick={onReplay} title="Play again for practice. Does not use a try or change your best.">
+            ↻ Replay
+          </button>
+          {record.attempts.length > 0 && (
+            <button className="action ghost" onClick={share}>{copied ? 'Copied!' : 'Share'}</button>
+          )}
         </div>
       </div>
     </div>

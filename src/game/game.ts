@@ -9,6 +9,9 @@ import { generateWaves, type Wave } from './waves';
 
 export type Phase = 'ready' | 'build' | 'wave' | 'won' | 'lost';
 
+/** How long a defender shows its attack pose after each shot (ms). */
+export const ATTACK_MS = 340;
+
 export type Enemy = {
   id: number; type: EnemyType; s: number; hp: number; maxHp: number;
   x: number; y: number; flip: boolean; flying: boolean;
@@ -268,7 +271,7 @@ export class Game {
       d.flip = best.x < d.x;
       if (d.cd > 0) continue;
       d.cd = lv.cooldown;
-      d.attackUntil = t + 340;
+      d.attackUntil = t + ATTACK_MS;
       const mx = d.x + (d.flip ? -10 : 10);
       const my = d.y - (d.type === 'icewizard' ? 44 : d.type === 'mage' ? 26 : 22);
       this.shots.push({

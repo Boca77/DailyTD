@@ -162,6 +162,26 @@ button { font-family: inherit; }
   cursor: pointer;
 }
 
+.torch {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  background: var(--panel);
+  border: 2px solid var(--panel-edge);
+  border-radius: 6px;
+  padding: 0 10px;
+  cursor: pointer;
+}
+.torch .flame { fill: #6e442e; }
+.torch .flame-core { fill: #4a2c24; }
+.torch.on { border-color: #f0b040; box-shadow: 0 0 12px rgba(255, 170, 80, 0.45); }
+.torch.on .flame { fill: #ff8030; animation: flicker 0.5s steps(2) infinite alternate; }
+.torch.on .flame-core { fill: #fff080; }
+.torch:focus-visible { outline: 2px solid #ffe070; outline-offset: 2px; }
+@keyframes flicker { from { opacity: 1; } to { opacity: 0.8; } }
+@media (prefers-reduced-motion: reduce) { .torch.on .flame { animation: none; } }
+
 /* ---------------------------------------------------------------- build menu (wooden sign) */
 
 .build-menu {

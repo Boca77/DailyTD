@@ -11,7 +11,7 @@ import { buildAnim, drawAnim, pixelEllipse, toImage, type Anim, type GlowQueue, 
 import { paintTerrain, roadDistance, type Pt } from './terrain';
 import { WORLD_H, WORLD_W } from '../game/layout';
 import { DEFENDERS, ENEMIES } from '../game/config';
-import type { Game } from '../game/game';
+import { ATTACK_MS, type Game } from '../game/game';
 
 export type Mood = 'day' | 'dusk' | 'night';
 
@@ -53,6 +53,12 @@ export class KingdomScene {
   private keepFlash = 0;
 
   triesLeft = 5;
+  /** Player's torch: a dim light that follows the cursor. Only shows at night. */
+  torch = false;
+  private cursor: { x: number; y: number } | null = null;
+  /** Un-darkened copy of the scene under the torch, captured before the night tint. */
+  private torchBuf = document.createElement('canvas');
+  private torchCtx = this.torchBuf.getContext('2d')!;
   /** CSS px reserved for the HUD at the top and the action bar at the bottom */
   insetTop = 64;
   insetBottom = 86;
@@ -97,6 +103,11 @@ export class KingdomScene {
       if (d < bestD) { bestD = d; best = i; }
     });
     return best;
+  }
+
+  /** Track the pointer (client CSS px) for the torch light; null when it leaves the page. */
+  setCursor(clientX: number | null, clientY = 0): void {
+    this.cursor = clientX === null ? null : { x: (clientX * this.dpr) / this.scale, y: (clientY * this.dpr) / this.scale };
   }
 
   /** Where a spot is on screen, in CSS px (for placing the build menu). */
@@ -380,12 +391,15 @@ export class KingdomScene {
     for (const d of g.defenders) {
       const attacking = g.time < d.attackUntil;
       const a = this.anims.get(attacking ? `${d.type}_attack` : d.type)!;
+      // the attack plays from its first frame at the moment of the shot
+      const animT = attacking ? g.time - (d.attackUntil - ATTACK_MS) : t;
+      const animOffset = attacking ? 0 : d.offset;
       const x = d.x + ox, y = d.y + oy;
       objs.push({
         y,
         draw: () => {
           pixelEllipse(c, x, y, 9, 3, SHADOW);
-          drawAnim(c, a, t, x, y + 1, d.flip, d.offset, glows, lights);
+          drawAnim(c, a, animT, x, y + 1, d.flip, animOffset, glows, lights);
           // level pips
           for (let k = 0; k < d.level; k++) { c.fillStyle = '#ffe070'; c.fillRect(x - 3 + k * 4, y + 4, 2, 2); c.fillStyle = '#8a5226'; c.fillRect(x - 3 + k * 4, y + 6, 2, 1); }
           if (g.time < d.stunUntil) {
@@ -476,10 +490,44 @@ export class KingdomScene {
     }
   }
 
+  /**
+   * Copy the scene around the cursor before night darkens it, warm it up and cut it
+   * to a flickering circle with stepped (pixel-art) falloff rings.
+   */
+  private captureTorch(t: number): { x: number; y: number; r: number } {
+    const x = Math.round(this.cursor!.x), y = Math.round(this.cursor!.y);
+    const D = TORCH_R * 2;
+    const buf = this.torchBuf, tc = this.torchCtx;
+    if (buf.width !== D) { buf.width = D; buf.height = D; }
+    tc.globalCompositeOperation = 'source-over';
+    tc.clearRect(0, 0, D, D);
+    tc.drawImage(this.low, x - TORCH_R, y - TORCH_R, D, D, 0, 0, D, D);
+    tc.globalCompositeOperation = 'multiply';
+    tc.fillStyle = '#ffe0b8'; // firelight is warmer than daylight
+    tc.fillRect(0, 0, D, D);
+    const flick = 1 + Math.sin(t / 90) * 0.03 + Math.sin(t / 37) * 0.02;
+    const r = 60 * flick;
+    const g = tc.createRadialGradient(TORCH_R, TORCH_R, 0, TORCH_R, TORCH_R, r);
+    const rings: [number, number][] = [[0.5, 0.95], [0.7, 0.72], [0.85, 0.45], [0.96, 0.2]];
+    let from = 0;
+    for (const [to, a] of rings) {
+      g.addColorStop(from, `rgba(0,0,0,${a})`);
+      g.addColorStop(to, `rgba(0,0,0,${a})`);
+      from = to;
+    }
+    g.addColorStop(from, 'rgba(0,0,0,0)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    tc.globalCompositeOperation = 'destination-in';
+    tc.fillStyle = g;
+    tc.fillRect(0, 0, D, D);
+    return { x, y, r };
+  }
+
   private lighting(t: number, glows: GlowQueue, lights: LightQueue): void {
     const c = this.c;
     const { W, H } = this;
     const mood = this.mood;
+    const torch = mood === 'night' && this.torch && this.cursor ? this.captureTorch(t) : null;
     if (mood === 'night') {
       c.globalCompositeOperation = 'multiply';
       c.fillStyle = '#4a5aa0'; c.fillRect(0, 0, W, H);
@@ -500,6 +548,11 @@ export class KingdomScene {
     c.drawImage(this.fogImg, -off, 0);
     c.drawImage(this.fogImg, W * 2 - off, 0);
     c.globalAlpha = 1;
+    if (torch) {
+      // put the un-darkened, warm-tinted map back inside the torch circle
+      c.globalCompositeOperation = 'source-over';
+      c.drawImage(this.torchBuf, torch.x - TORCH_R, torch.y - TORCH_R);
+    }
     if (mood !== 'day') {
       for (const gq of glows) c.drawImage(gq.img, gq.x, gq.y);
       c.globalCompositeOperation = 'lighter';
@@ -512,6 +565,16 @@ export class KingdomScene {
         c.fillStyle = grad;
         c.fillRect(l.x - l.r, l.y - l.r, l.r * 2, l.r * 2);
       }
+    }
+    if (torch) {
+      // faint warm glow on top, so the lit circle reads as firelight
+      const { x, y, r } = torch;
+      c.globalCompositeOperation = 'lighter';
+      const grad = c.createRadialGradient(x, y, 0, x, y, r);
+      grad.addColorStop(0, 'rgba(255,170,90,0.16)');
+      grad.addColorStop(1, 'rgba(255,120,60,0)');
+      c.fillStyle = grad;
+      c.fillRect(x - r, y - r, r * 2, r * 2);
     }
     c.globalCompositeOperation = mood === 'night' ? 'lighter' : 'source-over';
     for (const m of this.motes) {
@@ -532,6 +595,9 @@ export class KingdomScene {
     c.drawImage(this.vignetteImg, 0, 0);
   }
 }
+
+/** Torch capture size (view px); the lit circle flickers inside it. */
+const TORCH_R = 66;
 
 function canvasFrom(img: ImageData): Img {
   const cv = document.createElement('canvas');
