@@ -133,7 +133,7 @@ export class KingdomScene {
   /** Where a spot is on screen in CSS px, and how tall a character on it is (for placing the build menu). */
   spotToClient(i: number): { x: number; y: number; bodyH: number } {
     const s = this.spots[i], k = this.cam.scale;
-    return { x: s.x * k, y: s.y * k, bodyH: 66 * k };
+    return { x: s.x * k, y: s.y * k, bodyH: 60 * k };
   }
 
   /**
@@ -489,12 +489,10 @@ export class KingdomScene {
     const a = this.art.anims.get(heroSprite(d.type, d.level, attacking))!;
     // the attack plays from its first frame at the moment of the shot
     const animT = attacking ? g.time - (d.attackUntil - ATTACK_MS) : t;
-    if (d.level === 2) ring(c, p.x, p.y, 15, 7, `rgba(255,224,112,${0.65 + 0.3 * Math.sin(t / 300)})`, t / 2600, 4);
-    // new gear arrives in a burst of the hero's own magic
+    // a few sparks as the new gear appears
     if (d.level > (this.seenLevel.get(d) ?? d.level)) {
       const tones = d.type === 'archer' ? ['#fff8c0', '#eec05a', '#c8903a'] : d.type === 'mage' ? ['#ffe8ff', '#f0a8ff', '#8a48d0'] : ['#ffffff', '#9ce4f8', '#3a88c8'];
-      this.fx.burst(p.x, p.y - 26, 34, 58, 700, tones, { lit: true, size: 2, up: 18, g: 40 });
-      this.fx.burst(p.x, p.y, 18, 46, 520, tones, { lit: true, size: 2, flat: 0.45 });
+      this.fx.burst(p.x, p.y - 26, 12, 30, 600, tones, { lit: true, up: 14, g: 30 });
     }
     this.seenLevel.set(d, d.level);
     pixelEllipse(c, p.x, p.y, 11, 4, SHADOW);
@@ -503,7 +501,7 @@ export class KingdomScene {
     for (let k = 0; k < d.level; k++) {
       const x = Math.round(p.x) - (d.level === 2 ? 6 : 2) + k * 8, y = p.y + 5;
       c.fillStyle = '#3a2418'; c.fillRect(x - 1, y - 1, 7, 5);
-      c.fillStyle = '#ffe070'; c.fillRect(x + 2, y, 1, 1); c.fillRect(x + 1, y + 1, 3, 1); c.fillRect(x, y + 2, 5, 1);
+      c.fillStyle = '#c8903a'; c.fillRect(x + 2, y, 1, 1); c.fillRect(x + 1, y + 1, 3, 1); c.fillRect(x, y + 2, 5, 1);
     }
     if (g.time < d.stunUntil) for (let k = 0; k < 4; k++) {
       const q = t / 220 + (k * Math.PI) / 2;

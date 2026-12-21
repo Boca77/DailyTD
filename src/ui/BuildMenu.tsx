@@ -17,7 +17,7 @@ function Portrait({ type, level = 0 }: { type: DefType; level?: HeroLevel }) {
     src.getContext('2d')!.putImageData(new ImageData(pc.toRGBA() as Uint8ClampedArray<ArrayBuffer>, pc.w, pc.h), 0, 0);
     const g = cv.getContext('2d')!;
     g.clearRect(0, 0, cv.width, cv.height);
-    g.drawImage(src, Math.round((cv.width - pc.w) / 2), level ? 5 - PAD.top : 1);
+    g.drawImage(src, Math.round((cv.width - pc.w) / 2), 1 - (level ? PAD.top : 0));
   }, [type, level]);
   return <canvas ref={ref} width={34} height={30} className="menu-portrait" aria-hidden />;
 }
