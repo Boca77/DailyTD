@@ -65,7 +65,8 @@ function veil(img: Img, colour: string, amount: number): Img {
   return cv;
 }
 
-export function buildScenery(): Scenery {
+/** Paints every kind of tree, building and prop once. Yields between them. */
+export function* buildScenery(): Generator<void, Scenery> {
   const veiled = new Map<Img, Map<string, Img>>();
   const through = (img: Img, step: number, haze: string): Img => {
     if (step <= 0) return img;
@@ -81,22 +82,32 @@ export function buildScenery(): Scenery {
     const img = toImage(pc);
     return { imgs: SWAY.map((a) => bent(img, a)), w: pc.w, h: pc.h, kind, leaf };
   };
+  const all = function* (specs: [TreeKind, keyof typeof C, number, number][]) {
+    const out: TreeArt[] = [];
+    for (const q of specs) { out.push(art(...q)); yield; }
+    return out;
+  };
+  // sized against a 52 px hero: grown trees stand about twice as tall
+  const trees = yield* all([
+    ['pine', 'leafPine', 1, 1.2], ['pine', 'leafPine', 2, 1.45], ['pine', 'leafPine', 3, 1.7],
+    ['oak', 'leafDeep', 4, 1.3], ['oak', 'leafDeep', 5, 1.5], ['oak', 'leafGreen', 6, 1.4], ['oak', 'leafGreen', 7, 1.15],
+    ['tall', 'leafGreen', 8, 1.3], ['tall', 'leafDeep', 9, 1.5], ['oak', 'leafAutumn', 10, 1.2], ['tall', 'leafAutumn', 11, 1.2],
+    // young trees fill the gaps the big ones cannot
+    ['pine', 'leafPine', 16, 0.75], ['pine', 'leafPine', 17, 0.95], ['oak', 'leafGreen', 18, 0.8], ['oak', 'leafDeep', 19, 0.95], ['tall', 'leafGreen', 20, 0.85],
+    ['bush', 'leafDeep', 12, 1.05], ['bush', 'leafGreen', 13, 1.3], ['bush', 'leafPine', 14, 0.9], ['bush', 'leafAutumn', 15, 0.95],
+  ]);
+  const far = yield* all([['pine', 'leafPine', 21, 0.4], ['pine', 'leafPine', 22, 0.5], ['oak', 'leafDeep', 23, 0.42], ['pine', 'leafPine', 24, 0.62], ['pine', 'leafPine', 25, 0.78], ['oak', 'leafDeep', 26, 0.62]]);
+  const houses = [lit(cottage(1, C.roofTile))];
+  yield;
+  houses.push(lit(cottage(2, C.thatch)));
+  yield;
   return {
-    // sized against a 52 px hero: grown trees stand about twice as tall
-    trees: [
-      art('pine', 'leafPine', 1, 1.2), art('pine', 'leafPine', 2, 1.45), art('pine', 'leafPine', 3, 1.7),
-      art('oak', 'leafDeep', 4, 1.3), art('oak', 'leafDeep', 5, 1.5), art('oak', 'leafGreen', 6, 1.4), art('oak', 'leafGreen', 7, 1.15),
-      art('tall', 'leafGreen', 8, 1.3), art('tall', 'leafDeep', 9, 1.5), art('oak', 'leafAutumn', 10, 1.2), art('tall', 'leafAutumn', 11, 1.2),
-      // young trees fill the gaps the big ones cannot
-      art('pine', 'leafPine', 16, 0.75), art('pine', 'leafPine', 17, 0.95), art('oak', 'leafGreen', 18, 0.8), art('oak', 'leafDeep', 19, 0.95), art('tall', 'leafGreen', 20, 0.85),
-      art('bush', 'leafDeep', 12, 1.05), art('bush', 'leafGreen', 13, 1.3), art('bush', 'leafPine', 14, 0.9), art('bush', 'leafAutumn', 15, 0.95),
-    ],
-    far: [art('pine', 'leafPine', 21, 0.4), art('pine', 'leafPine', 22, 0.5), art('oak', 'leafDeep', 23, 0.42), art('pine', 'leafPine', 24, 0.62), art('pine', 'leafPine', 25, 0.78), art('oak', 'leafDeep', 26, 0.62)],
+    trees, far,
     // leaves close to the eye, almost black against the lit field behind them
     front: [[31, 2.5], [32, 3.1], [33, 2]].map(([sd, size]) => veil(toImage(tree('bush', C.leafDeep, sd, size)), '#12161a', 0.5)),
     through,
     rocks: [rock(1, 1.2), rock(2, 1.7), rock(3, 0.9), rock(4, 2.6), rock(5, 2.1)].map(toImage),
-    cottages: [lit(cottage(1, C.roofTile)), lit(cottage(2, C.thatch))],
+    cottages: houses,
     windmill: lit(windmill()), lantern: lit(lantern()),
     fence: toImage(fence(3)), haystack: toImage(haystack()), stump: toImage(stump()), log: toImage(log()),
     reeds: [1, 2, 3].map((s) => toImage(reeds(s))),

@@ -36,7 +36,8 @@ export type Shadow = { x: number; y: number; rx: number; ry: number; dx?: number
 /** How far things at a height on screen are lost in the air: 1 on the horizon, 0 up close. */
 export const airAt = (y: number, groundTop: number, H: number): number => Math.max(0, 1 - (y - groundTop) / Math.max(70, (H - groundTop) * 0.42)) ** 1.5;
 
-export function paintTerrain(inp: TerrainInput, dist: Float32Array): ImageData {
+/** Paints the ground. Yields between strips so the page can breathe. */
+export function* paintTerrain(inp: TerrainInput, dist: Float32Array): Generator<void, ImageData> {
   const { W, H, seed, groundTop, roadHalf } = inp;
   const img = new ImageData(W, H);
   const data = img.data;
@@ -80,6 +81,7 @@ export function paintTerrain(inp: TerrainInput, dist: Float32Array): ImageData {
     }
   }
 
+  yield;
   // --- relief: broad swells lit from the upper left, and ledges where the ground drops
   const G = 4, gw = Math.ceil(W / G) + 3, gh = Math.ceil(H / G) + 3;
   const swell = new Float32Array(gw * gh), step = new Float32Array(gw * gh), level = new Float32Array(gw * gh);
@@ -131,10 +133,12 @@ export function paintTerrain(inp: TerrainInput, dist: Float32Array): ImageData {
     }
     if (x1 - x0 < 22) for (const q of part) ledge[q] = 0;
   }
+  yield;
   const crag = cragTone(seed + 3), rockRGB = rampRGB(C.crag), air = hexToRgba(inp.haze);
 
   for (let y = groundTop - 4; y < H; y++) {
     if (y < 0) continue;
+    if (y % 24 === 0) yield;
     for (let x = 0; x < W; x++) {
       const i = y * W + x;
       const d = dist[i];
@@ -206,6 +210,7 @@ export function paintTerrain(inp: TerrainInput, dist: Float32Array): ImageData {
     }
   }
 
+  yield;
   // props stamped onto the ground
   const r = rng(seed + 5);
   const blit = (pc: PixelCanvas, x: number, y: number) => {
@@ -262,6 +267,7 @@ export function paintTerrain(inp: TerrainInput, dist: Float32Array): ImageData {
       blit(flowers[(Math.floor(m.r) + (r() < 0.7 ? 0 : 1 + Math.floor(r() * 3))) % flowers.length], x, y);
     }
   }
+  yield;
   // the air between: far ground turns pale and blue in flat, crisp steps
   for (let y = Math.max(0, groundTop - 4); y < H; y++) {
     const a = airAt(y, groundTop, H) * 0.36;

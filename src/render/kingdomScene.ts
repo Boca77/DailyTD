@@ -7,14 +7,14 @@ import { SPRITES, heroSprite } from '../art/index';
 import { rng } from '../art/pixel';
 import { arrow, iceShard } from '../art/projectiles';
 import { MILL_HUB, SAIL_C, SAIL_FRAMES, sails } from '../art/props';
-import { CASTLE, castle } from '../art/scenery';
+import { CASTLE, castle, prepareCastle } from '../art/scenery';
 import { DEFENDERS } from '../game/config';
 import { ATTACK_MS, FLY_Z, type Defender, type Effect, type Enemy, type Game, type Shot } from '../game/game';
 import { roadDistance, type Pt } from '../game/layout';
 import { Fx } from './fx';
 import { Life, buildLifeArt, type LifeArt } from './life';
 import { paintCloud, paintCloudShadow, paintSky, type Mood } from './sky';
-import { buildAnim, drawAnim, pixelEllipse, rotations, toImage, type Anim, type GlowQueue, type Img, type LightQueue } from './spriteCache';
+import { Anim, drawAnim, pixelEllipse, rotations, toImage, warm, type GlowQueue, type Img, type LightQueue } from './spriteCache';
 import { paintTerrain, pondAt } from './terrain';
 import { fitCamera, toView, viewDx, type Camera } from './view';
 import { SWAY, buildScenery, plantWorld, type Prop, type Rect, type Scenery, type World } from './world';
@@ -38,17 +38,24 @@ const HEADINGS = 24;
 /** Art never changes between layouts, so it is built once per page, not per scene. */
 type Art = { anims: Map<string, Anim>; castles: Map<number, Anim>; scenery: Scenery; life: LifeArt; sails: Img[]; arrow: Img[]; ice: Img[] };
 let sharedArt: Art | null = null;
-function loadArt(): Art {
+/** Yields between pieces, so loading never holds the page up. */
+function* loadArt(): Generator<void, Art> {
+  if (sharedArt) return sharedArt;
+  yield* prepareCastle();
+  const scenery = yield* buildScenery();
+  yield;
+  const turning: Img[] = [];
+  for (let f = 0; f < SAIL_FRAMES; f++) { turning.push(toImage(sails(f))); yield; }
   return (sharedArt ??= {
-    anims: new Map(SPRITES.map((s) => [s.id, buildAnim(s.draw, s.frames, s.frameMs, s.anchorY)])),
-    castles: new Map(),
-    scenery: buildScenery(),
-    life: buildLifeArt(),
-    sails: Array.from({ length: SAIL_FRAMES }, (_, f) => toImage(sails(f))),
+    anims: new Map(SPRITES.map((d) => [d.id, new Anim(d.draw, d.frames, d.frameMs, d.anchorY)])),
+    castles: new Map(), scenery, life: buildLifeArt(), sails: turning,
     arrow: rotations(arrow(), HEADINGS),
     ice: rotations(iceShard(), HEADINGS),
   });
 }
+
+/** Least and most loading work between two screen updates, in ms; slow devices get longer slices. */
+const SLICE = [14, 45];
 
 export class KingdomScene {
   private ctx: CanvasRenderingContext2D;
@@ -63,7 +70,9 @@ export class KingdomScene {
   private seenLevel = new WeakMap<Defender, number>();
   private last = 0;
 
-  private art = loadArt();
+  private art!: Art;
+  /** loading or repainting the view, done in slices; nothing is drawn or simulated meanwhile */
+  private job: Generator<void, void> | null = null;
   private skyImg!: Img;
   private terrainImg!: Img;
   private shaftImg!: Img;
@@ -99,13 +108,19 @@ export class KingdomScene {
   }
 
   start(): void {
-    this.relayout();
+    this.job = this.load();
     window.addEventListener('resize', this.onResize);
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.tick);
   }
 
+  private *load(): Generator<void, void> {
+    this.art = yield* loadArt();
+    yield* this.relayout();
+  }
+
   stop(): void {
+    this.job = null;
     cancelAnimationFrame(this.raf);
     clearTimeout(this.resizeTimer);
     window.removeEventListener('resize', this.onResize);
@@ -148,7 +163,7 @@ export class KingdomScene {
     if (w === this.cssW && h <= this.cssH && h > this.cssH * 0.82 && window.matchMedia('(pointer: coarse)').matches) return;
     clearTimeout(this.resizeTimer);
     this.resizeTimer = window.setTimeout(() => {
-      if (window.innerWidth !== this.cssW || window.innerHeight !== this.cssH) this.relayout();
+      if (window.innerWidth !== this.cssW || window.innerHeight !== this.cssH) this.job = this.load();
     }, 180);
   };
 
@@ -166,7 +181,7 @@ export class KingdomScene {
     return { x: v.x + this.cam.ox, y: v.y + this.cam.oy };
   }
 
-  private relayout(): void {
+  private *relayout(): Generator<void, void> {
     this.release();
     this.fx.clear();
     this.cssW = window.innerWidth;
@@ -174,13 +189,6 @@ export class KingdomScene {
     const L = this.game.layout;
     this.cam = fitCamera(L, this.cssW, this.cssH);
     const { W, H, scale } = this.cam;
-    const pixel = Math.min(MAX_PIXEL, Math.max(1, Math.ceil(scale * (window.devicePixelRatio || 1) - 0.05)));
-    this.canvas.width = W * pixel;
-    this.canvas.height = H * pixel;
-    this.canvas.style.width = `${W * scale}px`;
-    this.canvas.style.height = `${H * scale}px`;
-    this.low.width = W;
-    this.low.height = H;
 
     this.gate = this.at(L.gate);
     this.spots = L.spots.map((p) => this.at(p));
@@ -190,6 +198,7 @@ export class KingdomScene {
     )));
     const groundTop = this.groundTop;
     const dist = roadDistance(W, H, road, 60);
+    yield;
     const distAt = (x: number, y: number) => dist[Math.max(0, Math.min(H - 1, Math.floor(y))) * W + Math.max(0, Math.min(W - 1, Math.floor(x)))];
     const hudW = 112 / scale, hudH = 66 / scale;
     const wide = this.cam.orientation === 'wide';
@@ -199,25 +208,43 @@ export class KingdomScene {
       { x: wide ? W - barW : (W - barW) / 2, y: H - barH, w: barW, h: barH },
     ];
     this.world = plantWorld({ seed: L.seed, W, H, groundTop, haze: HAZE[this.mood], gate: this.gate, spots: this.spots, road, roadHalf: ROAD_HALF, distAt, avoid }, this.art.scenery);
+    yield;
     const { ponds, meadows, shadows } = this.world;
     this.life = new Life(this.art.life, this.world, W, H, groundTop, this.mood, L.seed, (x, y) => distAt(x, y) > ROAD_HALF + 8 && pondAt(ponds, x, y, 0) > 1.4);
 
     const ground = [...shadows, { x: this.gate.x + 8, y: this.gate.y - 14, rx: 112, ry: 12 }];
-    this.terrainImg = canvasFrom(paintTerrain({ W, H, seed: L.seed, groundTop, road, roadHalf: ROAD_HALF, spots: this.spots, gate: this.gate, ponds, meadows, shadows: ground, flat: this.world.flat, haze: HAZE[this.mood] }, dist));
+    this.terrainImg = canvasFrom(yield* paintTerrain({ W, H, seed: L.seed, groundTop, road, roadHalf: ROAD_HALF, spots: this.spots, gate: this.gate, ponds, meadows, shadows: ground, flat: this.world.flat, haze: HAZE[this.mood] }, dist));
+    yield;
     this.skyImg = paintSky(W, groundTop + 6, this.mood, L.seed);
+    yield;
     this.shaftImg = this.paintShafts();
     this.fogImg = this.paintFog();
     this.vignetteImg = this.paintVignette();
     const r = rng(L.seed + 1);
     const n = Math.ceil(W / 110) + 1;
-    this.clouds = Array.from({ length: n }, (_, k) => {
+    this.clouds = [];
+    for (let k = 0; k < n; k++) {
+      yield;
       const img = paintCloud(r, this.mood);
-      return { x: ((k + r() * 0.6) / n) * (W + 60) - 40, y: Math.round(groundTop * (0.05 + r() * 0.75) - img.height * 0.45), v: 1.2 + r() * 2, img };
-    }).sort((a, b) => a.y - b.y);
+      this.clouds.push({ x: ((k + r() * 0.6) / n) * (W + 60) - 40, y: Math.round(groundTop * (0.05 + r() * 0.75) - img.height * 0.45), v: 1.2 + r() * 2, img });
+    }
+    this.clouds.sort((a, b) => a.y - b.y);
+    yield;
     if (this.mood !== 'night') this.cloudShadows = Array.from({ length: Math.ceil(W / 260) + 1 }, () => ({ x: r() * W, y: groundTop + r() * (H - groundTop - 40), v: 7 + r() * 4, img: paintCloudShadow(r) }));
     this.motes = Array.from({ length: Math.min(60, Math.round((W * H) / 7000)) }, () => ({
       x: r() * W, y: groundTop + r() * (H - groundTop), vx: (r() - 0.5) * 4, vy: -1 - r() * 3, phase: r() * 6.28,
     }));
+    this.castleAnim(this.triesLeft).frame(0);
+    yield;
+    // the old picture stays up until the new one is ready
+    const pixel = Math.min(MAX_PIXEL, Math.max(1, Math.ceil(scale * (window.devicePixelRatio || 1) - 0.05)));
+    this.canvas.width = W * pixel;
+    this.canvas.height = H * pixel;
+    this.canvas.style.width = `${W * scale}px`;
+    this.canvas.style.height = `${H * scale}px`;
+    this.low.width = W;
+    this.low.height = H;
+    this.canvas.classList.add('ready');
     this.onLayout?.();
   }
 
@@ -277,9 +304,10 @@ export class KingdomScene {
     return cv;
   }
 
-  private castleAnim(tries: number): Anim {
+  private castleAnim(left: number): Anim {
+    const tries = Math.max(0, Math.min(5, left));
     let a = this.art.castles.get(tries);
-    if (!a) this.art.castles.set(tries, (a = buildAnim((f) => castle(tries, f), CASTLE.frames, 170, CASTLE.anchorY)));
+    if (!a) this.art.castles.set(tries, (a = new Anim((f) => castle(tries, f), CASTLE.frames, 170, CASTLE.anchorY)));
     return a;
   }
 
@@ -290,12 +318,21 @@ export class KingdomScene {
     const dt = now - this.last;
     if (dt < 12) return; // 120 Hz screens gain nothing from twice the work
     this.last = now;
+    if (this.job) {
+      const end = performance.now() + Math.min(SLICE[1], Math.max(SLICE[0], dt * 0.75));
+      while (this.job) {
+        if (this.job.next().done) this.job = null;
+        else if (performance.now() >= end) return;
+      }
+      return;
+    }
     const step = Math.min(100, dt);
     this.game.update(step);
     this.ambient(now, step);
     this.sparks();
     this.fx.update(step);
     this.draw(now);
+    warm(3);
   };
 
   private ambient(t: number, dt: number): void {
@@ -400,7 +437,7 @@ export class KingdomScene {
     const { gate } = this;
     const stands: Stand[] = world.props.map((p) => ({ y: p.y, draw: () => this.drawProp(p, t, glows, lights) }));
     for (const s of this.life.sheep) stands.push({ y: s.y, draw: () => this.life.drawSheep(c, s, t) });
-    stands.push({ y: gate.y - 16, draw: () => drawAnim(c, this.castleAnim(Math.max(0, Math.min(5, this.triesLeft))), t, gate.x, gate.y, false, 0, glows, lights) });
+    stands.push({ y: gate.y - 16, draw: () => drawAnim(c, this.castleAnim(this.triesLeft), t, gate.x, gate.y, false, 0, glows, lights) });
     for (const d of g.defenders) {
       const p = this.at(d);
       stands.push({ y: p.y, draw: () => this.drawDefender(d, p, t, glows, lights) });
@@ -564,7 +601,7 @@ export class KingdomScene {
   private drawCorpse(e: Effect, p: Pt): void {
     const k = (this.game.time - e.t0) / 360;
     if (k >= 1 || !e.enemy) return;
-    const { c } = this, a = this.art.anims.get(e.enemy)!, f = a.frames[0].img;
+    const { c } = this, a = this.art.anims.get(e.enemy)!, f = a.frame(0).img;
     const h = Math.max(1, Math.round(a.h * (1 - k * 0.65))), w = Math.round(a.w * (1 + k * 0.2));
     c.globalAlpha = 1 - k;
     c.drawImage(f, Math.round(p.x - w / 2), Math.round(p.y - e.z + (a.h - a.anchorY) - h), w, h);

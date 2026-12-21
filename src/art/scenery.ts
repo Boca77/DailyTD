@@ -242,31 +242,64 @@ function beacon(pc: LitCanvas, x: number, y: number, frame: number): void {
  */
 export const CASTLE = { w: 220, h: 196, anchorY: 206, climb: 40, frames: 4 };
 
+/** Everything that never moves, painted once: the walls, and the greenery in front of them. */
+type Still = { walls: LitCanvas; front: LitCanvas };
+let still: Still | null = null;
+/** Paint the parts that never move ahead of time, yielding between towers. */
+export function* prepareCastle(): Generator<void, void> {
+  still ??= yield* stonework();
+}
+
 /** The keep on its hill. Its 5 banners show the tries left today. */
 export function castle(triesLeft = 5, frame = 0): LitCanvas {
+  if (!still) for (const _ of prepareCastle()); // straight through
+  const { walls, front } = still!, pc = new LitCanvas(CASTLE.w, CASTLE.h);
+  pc.data = walls.data.slice();
+  pc.emissive.data = walls.emissive.data.slice();
+  pc.lights = walls.lights.slice();
+  beacon(pc, 138, 31, frame);
+  flag(pc, 84, 3, frame, 10, 14);
+  flag(pc, 57, 34, frame + 1, 9, 11);
+  flag(pc, 174, 41, frame + 2, 9, 11);
+  flag(pc, 22, 62, frame + 1, 10, 12);
+  flag(pc, 200, 66, frame + 3, 10, 12);
+  const gc = CASTLE.w / 2 + 1;
+  torch(pc, gc - 18, 138, frame);
+  torch(pc, gc + 17, 138, frame + 1);
+  // the 5 try banners
+  [36, 52, gc - 3, 155, 175].forEach((x, i) => banner(pc, x, i === 2 ? 97 : 136, i < triesLeft, frame + i));
+  pc.paste(front, 0, 0);
+  return pc;
+}
+
+function* stonework(): Generator<void, Still> {
   const { w: W, h: H } = CASTLE, cx = W / 2;
   const pc = new LitCanvas(W, H);
   const base = 164; // foot of the outer walls
 
   hill(pc, cx, 108, 146, 194);
+  yield;
 
   // --- far row: tallest towers, a shade darker so the front stands out
   tower(pc, { x: 57, rx: 9, top: 66, bottom: 132, roof: 23, eaves: true, seed: 11, dim: 0.07 });
+  yield;
   tower(pc, { x: 174, rx: 9, top: 74, bottom: 132, roof: 24, eaves: true, seed: 12, dim: 0.07 });
+  yield;
   tower(pc, { x: 84, rx: 14, top: 42, bottom: 130, roof: 33, seed: 13, dim: 0.03, shadow: 14 });
+  yield;
   tower(pc, { x: 138, rx: 17, top: 34, bottom: 130, seed: 14, dim: 0.03, shadow: 16 });
-  beacon(pc, 138, 31, frame);
+  yield;
   for (const [x, y] of [[80, 62], [86, 84], [133, 56], [142, 78], [56, 84], [173, 92]]) window_(pc, x, y, 2, 6, C.windowGlow, C.castle);
-  flag(pc, 84, 3, frame, 10, 14);
-  flag(pc, 57, 34, frame + 1, 9, 11);
-  flag(pc, 174, 41, frame + 2, 9, 11);
   ivy(pc, 126, 70, 44, 8); ivy(pc, 150, 92, 30, 5);
 
   // --- middle row: inner wall, round keep, hall
   curtain(pc, 48, 182, 104, 146, 21, 0.06, 0.2);
+  yield;
   tower(pc, { x: 111, rx: 15, top: 66, bottom: 124, roof: 18, eaves: true, seed: 22, dim: 0.01, shadow: 12 });
+  yield;
   window_(pc, 104, 80, 3, 6, C.windowGlow, C.castle); window_(pc, 113, 80, 3, 6, C.windowGlow, C.castle);
   tower(pc, { x: 156, rx: 9, top: 100, bottom: 146, roof: 20, eaves: true, seed: 23, shadow: 10 });
+  yield;
   window_(pc, 154, 116, 2, 6, C.windowGlow, C.castle);
 
   // hall with a hipped tile roof, standing forward of the inner wall
@@ -285,18 +318,23 @@ export function castle(triesLeft = 5, frame = 0): LitCanvas {
 
   // --- front row: outer walls, corner towers, gatehouse
   curtain(pc, 22, 64, 128, base - 2, 31, 0.02, 0.8);
+  yield;
   curtain(pc, 124, 200, 128, base - 2, 32, 0.02, 0.8);
+  yield;
   tower(pc, { x: 22, rx: 10, top: 98, bottom: base - 4, roof: 26, eaves: true, seed: 33, moss: 0.7 });
+  yield;
   tower(pc, { x: 200, rx: 10, top: 102, bottom: base - 4, roof: 26, eaves: true, seed: 34, moss: 0.7, shadow: 0 });
+  yield;
   slit(pc, 19, 118); slit(pc, 24, 138); slit(pc, 197, 122); slit(pc, 202, 142); slit(pc, 167, 142); slit(pc, 187, 142);
-  flag(pc, 22, 62, frame + 1, 10, 12);
-  flag(pc, 200, 66, frame + 3, 10, 12);
 
   // the gatehouse is sized to the people and monsters that pass through it
   masonry(pc, cx - 23, cx + 25, 94, base, (_x, y) => 0.26 + (y < 102 ? 0.1 : 0), 35);
   curtain(pc, cx - 23, cx + 25, 94, 102, 36);
+  yield;
   tower(pc, { x: cx - 25, rx: 10, top: 90, bottom: base - 2, seed: 37, moss: 0.4, shadow: 7 });
+  yield;
   tower(pc, { x: cx + 27, rx: 10, top: 88, bottom: base - 2, roof: 24, eaves: true, seed: 38, moss: 0.4, shadow: 11 });
+  yield;
   slit(pc, cx - 27, 112); slit(pc, cx - 25, 136); slit(pc, cx + 26, 110); slit(pc, cx + 28, 134);
   ivy(pc, 141, 120, 38, 9); ivy(pc, 45, 134, 26, 15); ivy(pc, 194, 116, 40, 17); ivy(pc, 80, 114, 42, 19);
 
@@ -314,11 +352,6 @@ export function castle(triesLeft = 5, frame = 0): LitCanvas {
     else pc.nightGlow(x, y, C.castle[y > base - 7 ? 6 : 7], ditherPick(C.windowGlow, 0.4 + (y - gT) * 0.009 + Math.abs(nx) * 0.3, x, y, 0.4));
   }
   pc.light(gc, base - 16, 54, C.windowGlow[2]);
-  torch(pc, gc - 18, 138, frame);
-  torch(pc, gc + 17, 138, frame + 1);
-
-  // --- the 5 try banners
-  [36, 52, gc - 3, 155, 175].forEach((x, i) => banner(pc, x, i === 2 ? 97 : 136, i < triesLeft, frame + i));
 
   // --- stony track winding down from the gate to the road
   const lump = makeNoise(55);
@@ -336,12 +369,13 @@ export function castle(triesLeft = 5, frame = 0): LitCanvas {
   }
 
   // --- greenery rooted in the crags, larger toward the viewer
+  const front = new LitCanvas(W, H);
   const plant = (kind: 'pine' | 'bush', x: number, y: number, size: number, seed: number) => {
     const p = tree(kind, kind === 'pine' ? C.leafPine : C.leafGreen, seed, size);
-    pc.paste(p, Math.round(x - p.w / 2), Math.round(y - p.h));
+    front.paste(p, Math.round(x - p.w / 2), Math.round(y - p.h));
   };
   plant('pine', 21, 188, 0.62, 3); plant('pine', 13, 192, 0.8, 1); plant('pine', 198, 189, 0.62, 5); plant('pine', 207, 193, 0.82, 2);
   plant('bush', 144, 178, 0.8, 21); plant('bush', 76, 180, 0.75, 22); plant('bush', 154, 188, 0.9, 23); plant('bush', 66, 190, 0.85, 24);
   plant('pine', 40, 188, 0.6, 4); plant('pine', 180, 190, 0.6, 10);
-  return pc;
+  return { walls: pc, front };
 }

@@ -36,7 +36,11 @@ button { font-family: inherit; }
   left: 0;
   /* Already enlarged to whole pixels; smooth scaling only evens out the last fraction. */
   image-rendering: auto;
+  /* fades in once the first picture is painted */
+  opacity: 0;
+  transition: opacity 0.3s;
 }
+.world-canvas.ready { opacity: 1; }
 
 .crt {
   position: absolute;

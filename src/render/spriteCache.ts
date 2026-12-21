@@ -12,23 +12,59 @@ export function toImage(pc: PixelCanvas): Img {
 
 /** One frame: colour image, glow-only image (for night) and the lights it casts. */
 export type Frame = { img: Img; glow: Img | null; lights: Light[] };
-export type Anim = { frames: Frame[]; flipped: Frame[]; frameMs: number; anchorY: number; w: number; h: number };
 
 function frameOf(pc: LitCanvas): Frame {
   const hasGlow = pc.emissive.data.some((c) => c !== null);
   return { img: toImage(pc), glow: hasGlow ? toImage(pc.emissive) : null, lights: pc.lights };
 }
 
-export function buildAnim(draw: (f: number) => LitCanvas, frames: number, frameMs: number, anchorY?: number): Anim {
-  const pcs = Array.from({ length: frames }, (_, f) => draw(f));
-  return {
-    frames: pcs.map(frameOf),
-    flipped: pcs.map((p) => frameOf(p.flippedLit())),
-    frameMs,
-    anchorY: anchorY ?? pcs[0].h - 1,
-    w: pcs[0].w,
-    h: pcs[0].h,
-  };
+function mirrored(img: Img): Img {
+  const c = document.createElement('canvas');
+  c.width = img.width; c.height = img.height;
+  const g = c.getContext('2d')!;
+  g.setTransform(-1, 0, 0, 1, img.width, 0);
+  g.drawImage(img, 0, 0);
+  return c;
+}
+
+/**
+ * A sprite whose frames are painted only when needed. The first frame is painted the moment
+ * it is asked for; until `warm` has filled in the others it stands in for them.
+ */
+export class Anim {
+  private made: (Frame | undefined)[] = [];
+  private turned: (Frame | undefined)[] = [];
+  private asked = false;
+  constructor(private paint: (f: number) => LitCanvas, readonly count: number, readonly frameMs: number, private ground?: number) {
+    waiting.push(this);
+  }
+  get w(): number { return this.frame(0).img.width; }
+  get h(): number { return this.frame(0).img.height; }
+  /** y of the ground point inside the frame */
+  get anchorY(): number { return this.ground ?? this.h - 1; }
+  frame(f: number, flip = false): Frame {
+    if (!this.asked) { // seen on screen: finish this one before the rest
+      this.asked = true;
+      const at = waiting.indexOf(this);
+      if (at > 0) { waiting.splice(at, 1); waiting.unshift(this); }
+    }
+    const k = this.made[f] ? f : 0, fr = (this.made[k] ??= frameOf(this.paint(k)));
+    if (!flip) return fr;
+    return (this.turned[k] ??= { img: mirrored(fr.img), glow: fr.glow && mirrored(fr.glow), lights: fr.lights.map((l) => ({ ...l, x: fr.img.width - 1 - l.x })) });
+  }
+  /** Paint one missing frame; false once there are none left. */
+  fill(): boolean {
+    for (let f = 0; f < this.count; f++) if (!this.made[f]) { this.made[f] = frameOf(this.paint(f)); return true; }
+    return false;
+  }
+}
+
+/** Sprites with frames still to paint, most urgent first. */
+const waiting: Anim[] = [];
+/** Paint missing frames for about `ms` milliseconds. Called between screen updates. */
+export function warm(ms: number): void {
+  const end = performance.now() + ms;
+  while (waiting.length && performance.now() < end) if (!waiting[0].fill()) waiting.shift();
 }
 
 /** The same image turned to `n` headings (0 = pointing right, clockwise on screen). */
@@ -60,9 +96,9 @@ export function drawAnim(
   flip = false, offset = 0, glows?: GlowQueue, lights?: LightQueue,
 ): void {
   // rounding can leave t a hair below zero, which must not turn into frame -1
-  const f = Math.floor(Math.max(0, t + offset) / anim.frameMs) % anim.frames.length;
-  const fr = flip ? anim.flipped[f] : anim.frames[f];
-  const dx = Math.round(x - anim.w / 2), dy = Math.round(y - anim.anchorY);
+  const f = Math.floor(Math.max(0, t + offset) / anim.frameMs) % anim.count;
+  const fr = anim.frame(f, flip);
+  const dx = Math.round(x - fr.img.width / 2), dy = Math.round(y - anim.anchorY);
   ctx.drawImage(fr.img, dx, dy);
   if (glows && fr.glow) glows.push({ img: fr.glow, x: dx, y: dy });
   if (lights) for (const l of fr.lights) lights.push({ x: dx + l.x, y: dy + l.y, r: l.r, color: l.color });

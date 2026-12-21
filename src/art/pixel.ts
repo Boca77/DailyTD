@@ -150,11 +150,13 @@ export class PixelCanvas {
   /** RGBA bytes, for ImageData or PNG export. */
   toRGBA(): Uint8ClampedArray {
     const out = new Uint8ClampedArray(this.w * this.h * 4);
+    let last: Color = null, r = 0, g = 0, b = 0, a = 0;
     for (let i = 0; i < this.data.length; i++) {
       const c = this.data[i];
       if (!c) continue;
-      const [r, g, b, a] = hexToRgba(c);
-      out[i * 4] = r; out[i * 4 + 1] = g; out[i * 4 + 2] = b; out[i * 4 + 3] = a;
+      if (c !== last) { [r, g, b, a] = hexToRgba(c); last = c; } // neighbours often share a colour
+      const o = i * 4;
+      out[o] = r; out[o + 1] = g; out[o + 2] = b; out[o + 3] = a;
     }
     return out;
   }
