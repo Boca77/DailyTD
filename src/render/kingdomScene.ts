@@ -2,6 +2,7 @@
 // The scene is drawn at 1 world px = 1 canvas px, then enlarged to the screen. view.ts
 // picks how the map is turned and zoomed; world.ts plants the scenery around it.
 
+import { HAZE } from '../art/palette';
 import { SPRITES, heroSprite } from '../art/index';
 import { rng } from '../art/pixel';
 import { arrow, iceShard } from '../art/projectiles';
@@ -24,6 +25,8 @@ type Mote = { x: number; y: number; vx: number; vy: number; phase: number };
 type Stand = { y: number; draw: () => void };
 
 const SHADOW = 'rgba(14,17,20,0.38)';
+/** The longer shadow bodies throw away from the sun. */
+const CAST = 'rgba(14,17,20,0.24)';
 /** Road half width as drawn. The rules use the slimmer Layout.roadHalf. */
 const ROAD_HALF = 14;
 /** Largest enlargement stored in the canvas; beyond it the browser scales the rest. */
@@ -195,12 +198,12 @@ export class KingdomScene {
       { x: 0, y: 0, w: hudW, h: hudH }, { x: W - hudW, y: 0, w: hudW, h: hudH },
       { x: wide ? W - barW : (W - barW) / 2, y: H - barH, w: barW, h: barH },
     ];
-    this.world = plantWorld({ seed: L.seed, W, H, groundTop, gate: this.gate, spots: this.spots, road, roadHalf: ROAD_HALF, distAt, avoid }, this.art.scenery);
+    this.world = plantWorld({ seed: L.seed, W, H, groundTop, haze: HAZE[this.mood], gate: this.gate, spots: this.spots, road, roadHalf: ROAD_HALF, distAt, avoid }, this.art.scenery);
     const { ponds, meadows, shadows } = this.world;
     this.life = new Life(this.art.life, this.world, W, H, groundTop, this.mood, L.seed, (x, y) => distAt(x, y) > ROAD_HALF + 8 && pondAt(ponds, x, y, 0) > 1.4);
 
     const ground = [...shadows, { x: this.gate.x + 8, y: this.gate.y - 14, rx: 112, ry: 12 }];
-    this.terrainImg = canvasFrom(paintTerrain({ W, H, seed: L.seed, groundTop, road, roadHalf: ROAD_HALF, spots: this.spots, gate: this.gate, ponds, meadows, shadows: ground }, dist));
+    this.terrainImg = canvasFrom(paintTerrain({ W, H, seed: L.seed, groundTop, road, roadHalf: ROAD_HALF, spots: this.spots, gate: this.gate, ponds, meadows, shadows: ground, flat: this.world.flat, haze: HAZE[this.mood] }, dist));
     this.skyImg = paintSky(W, groundTop + 6, this.mood, L.seed);
     this.shaftImg = this.paintShafts();
     this.fogImg = this.paintFog();
@@ -496,6 +499,7 @@ export class KingdomScene {
     }
     this.seenLevel.set(d, d.level);
     pixelEllipse(c, p.x, p.y, 11, 4, SHADOW);
+    pixelEllipse(c, p.x + 12, p.y + 2, 17, 4, CAST);
     drawAnim(c, a, animT, p.x, p.y + 1, this.faceLeft(d), attacking ? 0 : d.offset, glows, lights);
     // a gold chevron for each upgrade
     for (let k = 0; k < d.level; k++) {
@@ -520,6 +524,8 @@ export class KingdomScene {
     c.globalAlpha = e.flying ? 1 : Math.max(0, Math.min(1, e.s / 14, (g.layout.total - e.s) / 9));
     if (!e.flying) {
       pixelEllipse(c, p.x, y, e.type === 'cyclops' ? 19 : e.type === 'orc' ? 12 : 9, e.type === 'cyclops' ? 5 : 3.5, SHADOW);
+      const k = e.type === 'cyclops' ? 1.6 : 1;
+      pixelEllipse(c, p.x + 11 * k, y + 2, 15 * k, 3.5 * k, CAST);
       if (g.time < e.slowUntil) pixelEllipse(c, p.x, y, 11, 4, 'rgba(156,228,248,0.6)');
     }
     drawAnim(c, a, t, p.x, y + 1, left, e.offset, glows, lights);

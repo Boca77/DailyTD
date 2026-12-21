@@ -3,7 +3,7 @@
 // ponds, and small props (tufts, flowers, mushrooms).
 import { PixelCanvas, fbm, grain, hexToRgba, makeNoise, rng, type Ramp } from '../art/pixel';
 import { C } from '../art/palette';
-import { flower, grassTuft, leafMass, mushroom } from '../art/foliage';
+import { cragTone, flower, grassTuft, leafMass, mushroom } from '../art/foliage';
 import type { Pt } from '../game/layout';
 
 type RGB = [number, number, number];
@@ -23,8 +23,18 @@ export type TerrainInput = {
   ponds: Pond[];
   /** flower meadows, thick with blossom */
   meadows: (Pt & { r: number })[];
-  shadows: { x: number; y: number; rx: number; ry: number }[];
+  shadows: Shadow[];
+  /** level ground: no ledge may cut through these */
+  flat: { x: number; y: number; w: number; h: number }[];
+  /** colour of the air in the distance */
+  haze: string;
 };
+
+/** A pool of shade, or with `dx`/`dy` a long one swept away from the sun. */
+export type Shadow = { x: number; y: number; rx: number; ry: number; dx?: number; dy?: number };
+
+/** How far things at a height on screen are lost in the air: 1 on the horizon, 0 up close. */
+export const airAt = (y: number, groundTop: number, H: number): number => Math.max(0, 1 - (y - groundTop) / Math.max(70, (H - groundTop) * 0.42)) ** 1.5;
 
 export function paintTerrain(inp: TerrainInput, dist: Float32Array): ImageData {
   const { W, H, seed, groundTop, roadHalf } = inp;
@@ -59,13 +69,69 @@ export function paintTerrain(inp: TerrainInput, dist: Float32Array): ImageData {
   // shadow mask
   const shade = new Float32Array(W * H);
   for (const s of inp.shadows) {
-    for (let y = Math.floor(s.y - s.ry); y <= s.y + s.ry; y++) for (let x = Math.floor(s.x - s.rx); x <= s.x + s.rx; x++) {
-      if (x < 0 || y < 0 || x >= W || y >= H) continue;
-      const nx = (x + 0.5 - s.x) / s.rx, ny = (y + 0.5 - s.y) / s.ry;
-      const d = nx * nx + ny * ny;
-      if (d <= 1) shade[y * W + x] = Math.max(shade[y * W + x], d < 0.6 ? 0.38 : 0.24);
+    const len = Math.hypot(s.dx ?? 0, s.dy ?? 0), steps = Math.ceil(len / 3);
+    for (let k = 0; k <= steps; k++) {
+      const cx = s.x + ((s.dx ?? 0) * k) / (steps || 1), cy = s.y + ((s.dy ?? 0) * k) / (steps || 1);
+      for (let y = Math.max(0, Math.floor(cy - s.ry)); y <= Math.min(H - 1, cy + s.ry); y++) for (let x = Math.max(0, Math.floor(cx - s.rx)); x <= Math.min(W - 1, cx + s.rx); x++) {
+        const nx = (x + 0.5 - cx) / s.rx, ny = (y + 0.5 - cy) / s.ry;
+        const d = nx * nx + ny * ny + (n3(x * 0.5, y * 0.7) - 0.5) * 0.3;
+        if (d <= 1) shade[y * W + x] = Math.max(shade[y * W + x], d < 0.7 ? 0.44 : 0.28);
+      }
     }
   }
+
+  // --- relief: broad swells lit from the upper left, and ledges where the ground drops
+  const G = 4, gw = Math.ceil(W / G) + 3, gh = Math.ceil(H / G) + 3;
+  const swell = new Float32Array(gw * gh), step = new Float32Array(gw * gh), level = new Float32Array(gw * gh);
+  const n4 = makeNoise(seed + 37), n5 = makeNoise(seed + 41);
+  const flats = [...inp.flat, ...inp.spots.map((p) => ({ x: p.x - 20, y: p.y - 12, w: 40, h: 26 }))];
+  for (let j = 0; j < gh; j++) for (let k = 0; k < gw; k++) {
+    const x = k * G, y = j * G;
+    swell[j * gw + k] = fbm(n4, x / 74, y / 48, 2);
+    step[j * gw + k] = fbm(n5, x / 88, y / 40, 2);
+    // ledges run out before they reach the road, a building or a defender
+    const d = dist[Math.min(H - 1, y) * W + Math.min(W - 1, x)];
+    let room = Math.min(d - roadHalf - 5, y - groundTop - 22);
+    for (const f of flats) room = Math.min(room, Math.max(f.x - x, x - f.x - f.w, f.y - y, y - f.y - f.h));
+    level[j * gw + k] = Math.max(0, Math.min(1, room / 16));
+  }
+  const at = (f: Float32Array, x: number, y: number) => {
+    const u = Math.max(0, x / G), v = Math.max(0, y / G), k = Math.floor(u), j = Math.floor(v), a = u - k, b = v - j, o = j * gw + k;
+    return (f[o] * (1 - a) + f[o + 1] * a) * (1 - b) + (f[o + gw] * (1 - a) + f[o + gw + 1] * a) * b;
+  };
+  /** 0 on open grass, 1.. = px below the lip of a ledge, < 0 = just above the lip */
+  const ledge = new Int8Array(W * H), drop = new Uint8Array(W * H);
+  for (let x = 0; x < W; x++) {
+    const ragged = (n3(x / 3.4, 4) - 0.5) * 0.02;
+    let high = false;
+    for (let y = Math.max(1, groundTop + 8); y < H - 1; y++) {
+      const v = at(step, x, y) + ragged, up = ((v * 7) % 1 + 1) % 1 < 0.5 === Math.floor(v * 7) % 2 > 0;
+      if (high && !up) {
+        const tall = Math.round((15 + n3(x / 5, y / 9) * 5) * at(level, x, y));
+        // only where the ground falls toward the viewer; a side-on edge would show as a sliver
+        const across = Math.abs(at(step, x + 4, y) - at(step, x - 4, y)), down = Math.abs(at(step, x, y + 4) - at(step, x, y - 4));
+        if (tall >= 6 && down > across * 0.8) {
+          for (let q = -2; q < tall + 6 && y + q < H; q++) if (y + q > 0) { const o = (y + q) * W + x; if (!ledge[o] || q >= 0) { ledge[o] = q < 0 ? q : q + 1; drop[o] = tall; } }
+        }
+      }
+      high = up;
+    }
+  }
+  // drop fragments too narrow to read as a ledge
+  const seen = new Uint8Array(W * H);
+  for (let o = 0; o < W * H; o++) {
+    if (!ledge[o] || seen[o]) continue;
+    const part = [o];
+    let x0 = W, x1 = 0;
+    seen[o] = 1;
+    for (let k = 0; k < part.length; k++) {
+      const q = part[k], x = q % W;
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x);
+      for (const m of [x > 0 ? q - 1 : -1, x < W - 1 ? q + 1 : -1, q - W, q + W]) if (m >= 0 && m < W * H && ledge[m] && !seen[m]) { seen[m] = 1; part.push(m); }
+    }
+    if (x1 - x0 < 22) for (const q of part) ledge[q] = 0;
+  }
+  const crag = cragTone(seed + 3), rockRGB = rampRGB(C.crag), air = hexToRgba(inp.haze);
 
   for (let y = groundTop - 4; y < H; y++) {
     if (y < 0) continue;
@@ -77,14 +143,14 @@ export function paintTerrain(inp: TerrainInput, dist: Float32Array): ImageData {
       const patch = n2(x / 16 + 7, y / 11);
       // darker toward the left/right edges: deep forest floor
       const edge = Math.max(0, Math.abs(x - W / 2) / (W / 2) - 0.7) * 0.4;
-      // hazy and bright toward the horizon
-      const far = Math.max(0, 1 - (y - groundTop) / 50) * 0.12;
+      const near = Math.max(0, (y - H + 70) / 70) * 0.16; // the foreground falls into shade
       const inPond = pondAt(inp.ponds, x, y, (n3(x * 0.16 + 31, y * 0.2) - 0.5) * 0.3);
       if (inPond < 1.28) {
         if (inPond < 1) {
           // deep in the middle, pale shallows, the far bank mirrored along the top
           let t = 0.62 - Math.max(0, inPond - 0.55) * 0.7 + (n3(x * 0.12, y * 0.5) - 0.5) * 0.2;
-          if (inPond > 0.8 && pondAt(inp.ponds, x, y - 4, 0) > 1) t = 0.82;
+          if (pondAt(inp.ponds, x, y - 4, 0) > 1) { put(i, dirt, 0.66 + (n3(x * 0.8, y) - 0.5) * 0.4, x, y); continue; } // the far bank drops to the water
+          if (pondAt(inp.ponds, x, y - 8, 0) > 1) t = 0.86;
           put(i, water, t, x, y);
         } else if (inPond < 1.13) put(i, dirt, 0.42 + (n3(x, y) - 0.5) * 0.3, x, y);
         else put(i, grass, 0.62 + (n3(x, y) - 0.5) * 0.2, x, y);
@@ -102,7 +168,18 @@ export function paintTerrain(inp: TerrainInput, dist: Float32Array): ImageData {
         if (rut < 1.1 && n3(x * 0.4, y * 0.4) > 0.3) t += 0.1;
         put(i, dirt, t, x, y);
       } else {
-        let t = 0.36 + (low - 0.5) * 0.75 + (patch > 0.6 ? -0.08 : patch < 0.32 ? 0.12 : 0) + edge + shade[i] - far;
+        let t = 0.36 + (low - 0.5) * 0.75 + (patch > 0.6 ? -0.08 : patch < 0.32 ? 0.12 : 0) + edge + shade[i] + near;
+        t += Math.max(-0.2, Math.min(0.26, (at(swell, x, y) - at(swell, x + 7, y + 7)) * -2.6)); // slopes facing the sun are bright
+        const q = ledge[i], tall = drop[i];
+        if (q > 0 && q <= tall) {
+          // rock face under an overhang of turf
+          const turf = 2 + Math.floor(n3(x * 0.7, 3) * 4);
+          if (q <= turf) put(i, grass, q === 1 ? 0.12 : 0.62 + q * 0.06, x, y);
+          else put(i, rockRGB, crag(x, y) + 0.1 + (q / tall) * 0.3 + shade[i], x, y);
+          continue;
+        }
+        if (q > tall) t += 0.5 - (q - tall) * 0.06; // shade at its foot
+        else if (q < 0) t -= 0.2; // the lip catches the sun
         if (d < roadHalf + edgeNoise + 2.5) t += 0.26; // grass shadowed by the road bank
         const blade = n3(x * 0.9, y * 0.55);
         if (blade > 0.72) t -= 0.13; else if (blade < 0.26) t += 0.15;
@@ -183,6 +260,16 @@ export function paintTerrain(inp: TerrainInput, dist: Float32Array): ImageData {
       const x = Math.floor(m.x + Math.cos(a) * q), y = Math.floor(m.y + Math.sin(a) * q * 0.55);
       if (x < 0 || y < groundTop + 6 || x >= W || y >= H || dist[y * W + x] < roadHalf + 6 || inp.spots.some((s) => Math.abs(s.x - x - 3) < 20 && Math.abs(s.y - y - 3) < 13) || pondAt(inp.ponds, x, y, 0) < 1.3) continue;
       blit(flowers[(Math.floor(m.r) + (r() < 0.7 ? 0 : 1 + Math.floor(r() * 3))) % flowers.length], x, y);
+    }
+  }
+  // the air between: far ground turns pale and blue in flat, crisp steps
+  for (let y = Math.max(0, groundTop - 4); y < H; y++) {
+    const a = airAt(y, groundTop, H) * 0.36;
+    if (a < 0.02) break;
+    for (let x = 0; x < W; x++) {
+      const by = Math.hypot((x - inp.gate.x) / 190, (y - inp.gate.y) / 95); // the castle and its ground stay clear
+      const k = Math.round(a * Math.min(1, Math.max(0, by * 1.6 - 0.6)) * 14 + (grain(x, y) - 0.5) * 0.7) / 14, o = (y * W + x) * 4;
+      for (let q = 0; q < 3; q++) data[o + q] += (air[q] - data[o + q]) * k;
     }
   }
   return img;

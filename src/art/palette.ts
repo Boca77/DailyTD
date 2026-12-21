@@ -56,3 +56,6 @@ export const SKY = {
   dusk: ['#38406e', '#4c4c7c', '#6e5880', '#96647a', '#be746c', '#d88e62', '#e6ac6c', '#eec88c'],
   night: ['#060a1e', '#0a1028', '#0e1634', '#121e42', '#18284e', '#20345a', '#2a4264', '#34506c'],
 } as const;
+
+/** Colour the air adds to things far away, per mood. */
+export const HAZE = { day: '#9db7bd', dusk: '#d2a088', night: '#6c80a4' } as const;

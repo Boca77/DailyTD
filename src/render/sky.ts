@@ -43,6 +43,8 @@ export function paintSky(W: number, h: number, mood: Mood, seed: number): Img {
   const back = line(seed + 5, h - 8, reach, 74), front = line(seed + 6, h - 2, reach * 0.6, 46);
   const hills = (() => { const n = makeNoise(seed + 7); return Array.from({ length: W }, (_, x) => h - 7 - fbm(n, x / 34, 0.5, 2) * 12 - (Math.sin(x * 1.3) + Math.sin(x * 0.57)) * 0.9); })();
   const ridge = makeNoise(seed + 8);
+  // rolling wooded country between the mountains and the field, in three depths
+  const roll = [[31, 19, 17, 58], [32, 12, 14, 44]].map(([sd, base, amp, freq]) => { const n = makeNoise(seed + sd); return Array.from({ length: W }, (_, x) => h - base - fbm(n, x / freq, 0.5, 2) * amp + (n(x / 1.7, 9) - 0.5) * 2.4); });
   const mountain = (x: number, y: number, top: number, hz: number) => {
     // light falls from the left: spurs run down and to the right of every peak
     const spur = ridge((x - (y - top) * 0.7) / 7, 1) - ridge((x + (y - top) * 0.6) / 9, 5);
@@ -53,8 +55,12 @@ export function paintSky(W: number, h: number, mood: Mood, seed: number): Img {
   };
   return paint(W, h, (x, y) => {
     if (y >= hills[x]) return mix(wood[(ridge(x / 1.8, y / 1.5) > 0.56 ? 0 : 1)], haze, 0.28);
-    if (y >= front[x]) return mountain(x, y, front[x], 0.04);
-    if (y >= back[x]) return mountain(x, y, back[x], 0.2);
+    for (const [k, hz] of [[1, 0.5], [0, 0.68]]) if (y >= roll[k][x]) {
+      const lit = y - roll[k][x] < 1.5 || ridge(x / 2.4 + k * 50, y / 1.6) > 0.62;
+      return mix(wood[lit ? 0 : 1], haze, hz);
+    }
+    if (y >= front[x]) return mountain(x, y, front[x], 0.16);
+    if (y >= back[x]) return mountain(x, y, back[x], 0.42);
     const d = Math.hypot(x - bx, y - by);
     if (mood === 'night') {
       if (d < 9) return Math.hypot(x - bx - 3, y - by + 2) < 2.2 || Math.hypot(x - bx + 3, y - by - 3) < 1.6 ? '#c8d4ec' : '#eef4ff';

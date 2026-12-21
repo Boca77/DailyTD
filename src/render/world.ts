@@ -7,7 +7,7 @@ import { rock, tree, type TreeKind } from '../art/foliage';
 import { cottage, fence, haystack, lantern, log, reeds, stump, windmill } from '../art/props';
 import type { Pt } from '../game/layout';
 import { toImage, type Img } from './spriteCache';
-import { pondAt, type Pond } from './terrain';
+import { airAt, pondAt, type Pond, type Shadow } from './terrain';
 
 export type Rect = { x: number; y: number; w: number; h: number };
 export type Prop = Pt & {
@@ -24,13 +24,17 @@ export type World = {
   ponds: Pond[];
   meadows: (Pt & { r: number })[];
   pasture: Pt | null;
-  shadows: { x: number; y: number; rx: number; ry: number }[];
+  shadows: Shadow[];
+  /** ground that has to stay level: under buildings, pond and pasture */
+  flat: Rect[];
 };
 
 type TreeArt = { imgs: Img[]; w: number; h: number; kind: TreeKind; leaf: string };
 type Built = { img: Img; glow: Img; lights: NonNullable<Prop['lights']>; w: number; h: number };
 export type Scenery = {
-  trees: TreeArt[]; far: TreeArt[]; rocks: Img[];
+  trees: TreeArt[]; far: TreeArt[]; front: Img[]; rocks: Img[];
+  /** the same picture seen through more air, step 0 (clear) to 4 */
+  through: (img: Img, step: number, haze: string) => Img;
   cottages: Built[]; windmill: Built; lantern: Built;
   fence: Img; haystack: Img; stump: Img; log: Img; reeds: Img[];
 };
@@ -48,7 +52,29 @@ function bent(img: Img, amount: number): Img {
 }
 export const SWAY = [-1, 0, 1];
 
+/** Lay a flat veil of colour over a picture; edges stay hard. */
+function veil(img: Img, colour: string, amount: number): Img {
+  const cv = document.createElement('canvas');
+  cv.width = img.width; cv.height = img.height;
+  const g = cv.getContext('2d')!;
+  g.drawImage(img, 0, 0);
+  g.globalCompositeOperation = 'source-atop';
+  g.globalAlpha = amount;
+  g.fillStyle = colour;
+  g.fillRect(0, 0, cv.width, cv.height);
+  return cv;
+}
+
 export function buildScenery(): Scenery {
+  const veiled = new Map<Img, Map<string, Img>>();
+  const through = (img: Img, step: number, haze: string): Img => {
+    if (step <= 0) return img;
+    let set = veiled.get(img);
+    if (!set) veiled.set(img, (set = new Map()));
+    let out = set.get(haze + step);
+    if (!out) set.set(haze + step, (out = veil(img, haze, step * 0.085)));
+    return out;
+  };
   const lit = (pc: PixelCanvas & { emissive: PixelCanvas; lights: Built['lights'] }): Built => ({ img: toImage(pc), glow: toImage(pc.emissive), lights: pc.lights, w: pc.w, h: pc.h });
   const art = (kind: TreeKind, leaf: keyof typeof C, seed: number, size: number): TreeArt => {
     const pc = tree(kind, C[leaf] as readonly string[], seed, size);
@@ -65,7 +91,10 @@ export function buildScenery(): Scenery {
       art('pine', 'leafPine', 16, 0.75), art('pine', 'leafPine', 17, 0.95), art('oak', 'leafGreen', 18, 0.8), art('oak', 'leafDeep', 19, 0.95), art('tall', 'leafGreen', 20, 0.85),
       art('bush', 'leafDeep', 12, 1.05), art('bush', 'leafGreen', 13, 1.3), art('bush', 'leafPine', 14, 0.9), art('bush', 'leafAutumn', 15, 0.95),
     ],
-    far: [art('pine', 'leafPine', 21, 0.55), art('pine', 'leafPine', 22, 0.68), art('oak', 'leafDeep', 23, 0.55), art('pine', 'leafPine', 24, 0.82)],
+    far: [art('pine', 'leafPine', 21, 0.4), art('pine', 'leafPine', 22, 0.5), art('oak', 'leafDeep', 23, 0.42), art('pine', 'leafPine', 24, 0.62), art('pine', 'leafPine', 25, 0.78), art('oak', 'leafDeep', 26, 0.62)],
+    // leaves close to the eye, almost black against the lit field behind them
+    front: [[31, 2.5], [32, 3.1], [33, 2]].map(([sd, size]) => veil(toImage(tree('bush', C.leafDeep, sd, size)), '#12161a', 0.5)),
+    through,
     rocks: [rock(1, 1.2), rock(2, 1.7), rock(3, 0.9), rock(4, 2.6), rock(5, 2.1)].map(toImage),
     cottages: [lit(cottage(1, C.roofTile)), lit(cottage(2, C.thatch))],
     windmill: lit(windmill()), lantern: lit(lantern()),
@@ -78,7 +107,7 @@ export function buildScenery(): Scenery {
 export const PASTURE = { w: 100, h: 50 };
 
 export type Site = {
-  seed: number; W: number; H: number; groundTop: number;
+  seed: number; W: number; H: number; groundTop: number; haze: string;
   gate: Pt; spots: Pt[]; road: Pt[]; roadHalf: number;
   distAt: (x: number, y: number) => number;
   /** HUD areas to keep buildings out of */
@@ -90,7 +119,7 @@ const hits = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b
 export function plantWorld(s: Site, art: Scenery): World {
   const { W, H, groundTop, gate, spots, roadHalf, distAt } = s;
   const r = rng(s.seed ^ 0x51f15e);
-  const props: Prop[] = [], ponds: Pond[] = [], shadows: World['shadows'] = [], meadows: World['meadows'] = [];
+  const props: Prop[] = [], ponds: Pond[] = [], shadows: Shadow[] = [], meadows: World['meadows'] = [];
   const taken: Rect[] = [];
   const castleBox: Rect = { x: gate.x - 114, y: gate.y - 150, w: 228, h: 156 };
   const bodies: Rect[] = spots.map((p) => ({ x: p.x - 20, y: p.y - 56, w: 40, h: 66 }));
@@ -118,18 +147,26 @@ export function plantWorld(s: Site, art: Scenery): World {
     if (best) taken.push({ x: best.x - w / 2 - 3, y: best.y - h * 0.8, w: w + 6, h: h * 0.8 + 6 });
     return best;
   };
-  const place = (p: Pt, img: Img, kind: Prop['kind'] = 'thing', b?: Built, shadow = 0.5) => {
-    props.push({ ...p, imgs: [img], phase: 0, kind, glow: b?.glow, lights: b?.lights });
-    if (shadow) shadows.push({ x: p.x + img.width * 0.1, y: p.y - 1, rx: img.width * shadow, ry: Math.max(3, img.width * shadow * 0.3) });
+  /** Steps of haze for something standing at y. */
+  const air = (y: number) => Math.round(airAt(y, groundTop, H) * 3.4);
+  /** `cast` is how far its shadow reaches, away from the sun: right and a little down. */
+  const place = (p: Pt, img: Img, kind: Prop['kind'] = 'thing', b?: Built, shadow = 0.5, cast = img.height * 0.35) => {
+    props.push({ ...p, imgs: [art.through(img, air(p.y), s.haze)], phase: 0, kind, glow: b?.glow, lights: b?.lights });
+    if (shadow) shadows.push({ x: p.x + img.width * 0.06, y: p.y - 1, rx: img.width * shadow, ry: Math.max(3, Math.min(9, img.width * shadow * 0.3)), dx: cast, dy: cast * 0.2 });
   };
 
   // --- a hamlet: windmill, cottages, a pasture; and a pond in another clearing
   const mill = site(86, 120, null, undefined, 0.2, 136);
-  if (mill) place(mill, art.windmill.img, 'windmill', art.windmill);
+  if (mill) place(mill, art.windmill.img, 'windmill', art.windmill, 0.36, 62);
   let home = mill;
   for (const c of art.cottages) {
-    const p = site(c.w, c.h, home, undefined, 0.24);
-    if (p) { place(p, c.img, 'cottage', c, 0.56); home ??= p; }
+    const p = site(c.w * 0.92, c.h * 0.95, home, undefined, 0.24);
+    if (p) { place(p, c.img, 'cottage', c, 0.42, 44); home ??= p; }
+  }
+  const pasture = site(PASTURE.w, PASTURE.h, home, undefined, 0.25);
+  if (pasture) {
+    place({ x: pasture.x + 28, y: pasture.y - 24 }, art.haystack);
+    place({ x: pasture.x - 20, y: pasture.y - 28 }, art.fence, 'thing', undefined, 0);
   }
   const away = (p: Pt) => (home ? Math.min(160, Math.hypot(p.x - home.x, p.y - home.y)) : 0);
   for (const [rx, ry] of [[54, 21], [40, 16], [26, 11]]) {
@@ -140,14 +177,11 @@ export function plantWorld(s: Site, art: Scenery): World {
     for (const [k, a] of [2.6, 3.3, 3.9, 5.6, 0.3].entries()) place({ x: Math.round(q.x + Math.cos(a) * q.rx * 1.05), y: Math.round(q.y + Math.sin(a) * q.ry * 1.05 + 4) }, art.reeds[k % 3], 'thing', undefined, 0);
     break;
   }
-  const pasture = site(PASTURE.w, PASTURE.h, home, undefined, 0.25);
-  if (pasture) {
-    place({ x: pasture.x + 28, y: pasture.y - 24 }, art.haystack);
-    place({ x: pasture.x - 20, y: pasture.y - 28 }, art.fence, 'thing', undefined, 0);
-  }
   for (const [img, n] of [[art.log, 2], [art.stump, 3]] as const) {
     for (let k = 0; k < n; k++) { const p = site(img.width + 6, img.height + 2, null); if (p) place(p, img); }
   }
+
+  const flat = [castleBox, ...taken];
 
   // --- lanterns beside the road
   let along = 90, last: Pt | null = null;
@@ -161,10 +195,11 @@ export function plantWorld(s: Site, art: Scenery): World {
     const side = b.x > a.x ? -1 : 1;
     const p = { x: Math.round(a.x - ((b.y - a.y) / len) * side * (roadHalf + 7)), y: Math.round(a.y + ((b.x - a.x) / len) * side * (roadHalf + 7)) };
     if (p.x < 6 || p.y < groundTop || p.x > W - 6 || p.y > H - 4 || distAt(p.x, p.y) < roadHalf + 4) continue;
-    if (spots.some((q) => Math.hypot(q.x - p.x, q.y - p.y) < 26) || hits({ x: p.x - 4, y: p.y - 6, w: 8, h: 6 }, castleBox)) continue;
+    const post = { x: p.x - 8, y: p.y - 44, w: 16, h: 46 };
+    if (bodies.some((q) => hits(post, q)) || hits({ x: p.x - 4, y: p.y - 6, w: 8, h: 6 }, castleBox)) continue;
     along = 0;
-    place(p, art.lantern.img, 'lantern', art.lantern, 0.3);
-    taken.push({ x: p.x - 8, y: p.y - 44, w: 16, h: 46 });
+    place(p, art.lantern.img, 'lantern', art.lantern, 0.12, 22);
+    taken.push(post);
   }
 
   // --- groves with open meadow between them
@@ -179,14 +214,20 @@ export function plantWorld(s: Site, art: Scenery): World {
   };
   const plant = (t: TreeArt, x: number, y: number) => {
     trees.push({ x, y });
-    props.push({ x, y, imgs: t.imgs, phase: x * 0.02 + r() * 0.6, kind: 'tree' });
-    shadows.push({ x: x + t.w * 0.12, y: y + 1, rx: t.w * 0.46, ry: t.w * 0.17 });
+    const a = air(y);
+    props.push({ x, y, imgs: a ? t.imgs.map((q) => art.through(q, a, s.haze)) : t.imgs, phase: x * 0.02 + r() * 0.6, kind: 'tree' });
+    if (t.kind === 'bush') { shadows.push({ x: x + t.w * 0.12, y: y - 1, rx: t.w * 0.5, ry: t.w * 0.17, dx: 5, dy: 1 }); return; }
+    const reach = t.h * 0.42; // trunk, then the crown's own shade further off
+    shadows.push({ x: x + 1, y, rx: Math.max(2, t.w * 0.07), ry: 2, dx: reach, dy: reach * 0.2 });
+    shadows.push({ x: x + reach * 0.75, y: y + reach * 0.15, rx: t.w * 0.42, ry: t.w * 0.14, dx: reach * 0.7, dy: reach * 0.14 });
+    shadows.push({ x: x + 2, y, rx: t.w * 0.3, ry: t.w * 0.1 });
   };
   // full-grown trees need a lot of room, so they choose their places first
   const grown = art.trees.filter((t) => t.h > 84), want = Math.round((W * (H - groundTop)) / 14000);
   for (let k = 0; k < 500 && trees.length < want; k++) {
     const t = grown[Math.floor(r() * grown.length)], x = Math.round(r() * W), y = Math.round(groundTop + 6 + r() * (H + 40 - groundTop));
     if (t.leaf === 'leafAutumn' && r() < 0.7) continue;
+    if (airAt(y, groundTop, H) > 0.5 && t.h > 105) continue; // distance shrinks trees
     if (fits(t, x, y) && !trees.some((q) => Math.hypot(q.x - x, (q.y - y) * 1.4) < 30)) plant(t, x, y);
   }
   const cell = 17;
@@ -208,11 +249,22 @@ export function plantWorld(s: Site, art: Scenery): World {
     if (!t || trees.some((q) => Math.hypot(q.x - x, (q.y - y) * 1.5) < (bushy ? 12 : 8 + t.w * 0.22))) continue;
     plant(t, x, y);
   }
-  // a thin, hazy tree line on the horizon
-  for (let x = -4; x < W + 8; x += 6 + r() * 13) {
-    if (fbm(grove, x / 40 + 50, 3, 2) < 0.36) continue;
-    const t = art.far[Math.floor(r() * art.far.length)];
-    props.push({ x: Math.round(x), y: Math.round(groundTop + r() * 5), imgs: [t.imgs[1]], phase: 0, kind: 'tree' });
+  // tree lines on the horizon, each nearer one taller and clearer than the last
+  for (const [row, step, gap] of [[0, 4, 5], [1, 3, 11]]) {
+    const pool = row ? art.far.slice(3) : art.far.slice(0, 3);
+    for (let x = -4; x < W + 8; x += gap + r() * gap * 1.4) {
+      if (fbm(grove, x / 40 + 50 + row * 9, 3, 2) < (row ? 0.47 : 0.36)) continue;
+      const t = pool[Math.floor(r() * pool.length)];
+      props.push({ x: Math.round(x), y: Math.round(groundTop - 1 + row * 5 + r() * 4), imgs: [art.through(t.imgs[1], step, s.haze)], phase: 0, kind: 'tree' });
+    }
+  }
+  // dark leaves along the bottom edge frame the view
+  for (let x = -10 + r() * 30; x < W + 20; x += 34 + r() * 50) {
+    const img = art.front[Math.floor(r() * art.front.length)], y = H + Math.round(img.height * (0.42 + r() * 0.2));
+    const b = { x: x - img.width / 2, y: y - img.height, w: img.width, h: H - y + img.height };
+    const middle = Math.abs(x / W - 0.5) < 0.22 && r() < 0.6; // thickest in the corners
+    if (middle || !roadClear(b, 4) || bodies.some((q) => hits(b, q)) || flat.some((q) => hits(b, q))) continue;
+    props.push({ x: Math.round(x), y, imgs: [img], phase: 0, kind: 'thing' });
   }
 
   // --- rocks and flower meadows in what is left
@@ -229,5 +281,5 @@ export function plantWorld(s: Site, art: Scenery): World {
     meadows.push(p);
   }
   props.sort((a, b) => a.y - b.y);
-  return { props, ponds, meadows, pasture, shadows };
+  return { props, ponds, meadows, pasture, shadows, flat };
 }
