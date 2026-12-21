@@ -192,6 +192,7 @@ src/
 
 ## 11. Art pipeline (placeholders → generated sprites)
 
+- **Scale:** a hero is 52 px tall and everything else is sized against that. Doors 34, cottage 95, windmill 120, grown trees 90–125, young trees 55–70, lantern 45, fence 23, sheep 22, castle gate 47. If heroes change size, change these too. Draw new sizes; never stretch a sprite.
 - **Hero levels:** `src/art/heroes.ts` re-tints the original painting and adds rough cloth and fur. Each level must be obvious at game size: a new main colour at every level, a close collar at level 2, a slightly larger one and a narrow cloak at level 3. Keep the body lean and believable: worn, muted, no bulky shoulders, shiny gold, horns, wings or floating props. Archer: green scout, steel helmet and breastplate, black steel with bear fur and an oxblood cloak. Mage: purple, wine red with fur, black with raven feathers. Ice wizard: blue, navy with wolf fur, pale robe with snow fur and a navy cloak. If a hero video is replaced, check the first-frame positions in `POSES`.
 - **v0 (now):** pixel art drawn in code (`src/art/`) with a shared palette, light from the upper left and automatic outlines. `npm run sprites` exports every sprite as a PNG strip to `public/sprites/` with `sprites.json` frame data.
 - **Later:** swap in real sprite sheets with no code changes, by following this spec:

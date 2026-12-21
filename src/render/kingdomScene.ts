@@ -5,7 +5,7 @@
 import { SPRITES, heroSprite } from '../art/index';
 import { rng } from '../art/pixel';
 import { arrow, iceShard } from '../art/projectiles';
-import { MILL_HUB, SAIL_FRAMES, sails } from '../art/props';
+import { MILL_HUB, SAIL_C, SAIL_FRAMES, sails } from '../art/props';
 import { CASTLE, castle } from '../art/scenery';
 import { DEFENDERS } from '../game/config';
 import { ATTACK_MS, FLY_Z, type Defender, type Effect, type Enemy, type Game, type Shot } from '../game/game';
@@ -479,7 +479,7 @@ export class KingdomScene {
     if (p.lights) for (const l of p.lights) lights.push({ x: x + l.x, y: y + l.y, r: l.r, color: l.color });
     if (p.kind === 'windmill') {
       const s = this.art.sails[Math.floor(t / 95) % SAIL_FRAMES];
-      this.c.drawImage(s, x + MILL_HUB.x - 33, y + MILL_HUB.y - 33);
+      this.c.drawImage(s, x + MILL_HUB.x - SAIL_C, y + MILL_HUB.y - SAIL_C);
     }
   }
 

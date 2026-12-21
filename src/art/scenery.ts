@@ -217,7 +217,7 @@ function hill(pc: LitCanvas, cx: number, half: number, crown: number, foot: numb
   const scrub: { x: number; y: number; r: number }[] = [];
   for (let k = 0; k < 520 && scrub.length < 74; k++) {
     const x = cx + (r() * 2 - 1) * (half - 5), top = topAt(x), y = top + 3 + r() * (foot - top - 6);
-    if (Math.abs(x - cx) < 14 + (y - crown) * 0.1 || noise(x / 13 + 3, y / 12) > (y > foot - 14 ? 0.68 : 0.52)) continue;
+    if (Math.abs(x - cx) < 20 + (y - crown) * 0.05 || noise(x / 13 + 3, y / 12) > (y > foot - 14 ? 0.68 : 0.52)) continue;
     scrub.push({ x, y, r: 3 + r() * 3.4 });
   }
   leafMass(pc, scrub, C.leafGreen, 101, { density: 0.95 });
@@ -264,66 +264,67 @@ export function castle(triesLeft = 5, frame = 0): LitCanvas {
 
   // --- middle row: inner wall, round keep, hall
   curtain(pc, 48, 182, 104, 146, 21, 0.06, 0.2);
-  tower(pc, { x: 111, rx: 15, top: 82, bottom: 140, roof: 16, eaves: true, seed: 22, dim: 0.01, shadow: 12 });
-  window_(pc, 104, 99, 3, 7, C.windowGlow, C.castle); window_(pc, 113, 99, 3, 7, C.windowGlow, C.castle);
+  tower(pc, { x: 111, rx: 15, top: 66, bottom: 124, roof: 18, eaves: true, seed: 22, dim: 0.01, shadow: 12 });
+  window_(pc, 104, 80, 3, 6, C.windowGlow, C.castle); window_(pc, 113, 80, 3, 6, C.windowGlow, C.castle);
   tower(pc, { x: 156, rx: 9, top: 100, bottom: 146, roof: 20, eaves: true, seed: 23, shadow: 10 });
   window_(pc, 154, 116, 2, 6, C.windowGlow, C.castle);
 
   // hall with a hipped tile roof, standing forward of the inner wall
-  castShadow(pc, 92, 104, 108, 154, 10, 0.65);
-  masonry(pc, 62, 92, 108, base, (x, y) => (x < 82 ? 0.24 : 0.72) + (y < 116 ? 0.2 : 0), 24, { moss: 0.3 });
-  const eave = (x: number) => 110 - (x > 82 ? Math.round((x - 82) * 0.18) : 0);
-  for (let y = 90; y <= 112; y++) for (let x = 58; x < 97; x++) {
-    const p = (y - 90) / 20, l = 70 - p * 12, r2 = 80 + p * 16, ridge = 80 + p * 3;
+  castShadow(pc, 80, 92, 108, 154, 10, 0.65);
+  masonry(pc, 50, 80, 108, base, (x, y) => (x < 70 ? 0.24 : 0.72) + (y < 116 ? 0.2 : 0), 24, { moss: 0.3 });
+  const eave = (x: number) => 110 - (x > 70 ? Math.round((x - 70) * 0.18) : 0);
+  for (let y = 90; y <= 112; y++) for (let x = 46; x < 85; x++) {
+    const p = (y - 90) / 20, l = 58 - p * 12, r2 = 68 + p * 16, ridge = 68 + p * 3;
     if (x < l || x >= r2 || y > eave(x) + 1) continue;
     const row = Math.floor((y - 90) / 3);
     const t = (x < ridge ? 0.2 + (x - l) * 0.008 : 0.7) + ((y - 90) % 3 === 2 ? 0.14 : (x + row * 2) % 4 === 0 ? 0.07 : 0) + (y >= eave(x) ? 0.14 : 0) - (y === 90 ? 0.14 : 0);
     pc.set(x, y, ditherPick(C.roofTile, t, x, y, 0.2));
   }
-  castShadow(pc, 62, 92, 112, 117, 0, 0.5);
-  window_(pc, 67, 122, 3, 7, C.windowGlow, C.castle); window_(pc, 75, 122, 3, 7, C.windowGlow, C.castle); slit(pc, 86, 124);
+  castShadow(pc, 50, 80, 112, 117, 0, 0.5);
+  window_(pc, 55, 118, 2, 6, C.windowGlow, C.castle); window_(pc, 63, 118, 2, 6, C.windowGlow, C.castle);
 
   // --- front row: outer walls, corner towers, gatehouse
   curtain(pc, 22, 64, 128, base - 2, 31, 0.02, 0.8);
   curtain(pc, 124, 200, 128, base - 2, 32, 0.02, 0.8);
   tower(pc, { x: 22, rx: 10, top: 98, bottom: base - 4, roof: 26, eaves: true, seed: 33, moss: 0.7 });
   tower(pc, { x: 200, rx: 10, top: 102, bottom: base - 4, roof: 26, eaves: true, seed: 34, moss: 0.7, shadow: 0 });
-  slit(pc, 19, 118); slit(pc, 24, 138); slit(pc, 197, 122); slit(pc, 202, 142); slit(pc, 142, 140); slit(pc, 184, 142);
+  slit(pc, 19, 118); slit(pc, 24, 138); slit(pc, 197, 122); slit(pc, 202, 142); slit(pc, 167, 142); slit(pc, 187, 142);
   flag(pc, 22, 62, frame + 1, 10, 12);
   flag(pc, 200, 66, frame + 3, 10, 12);
 
-  masonry(pc, cx - 14, cx + 16, 118, base, (_x, y) => 0.26 + (y < 126 ? 0.1 : 0), 35);
-  curtain(pc, cx - 14, cx + 16, 118, 126, 36);
-  tower(pc, { x: cx - 16, rx: 9, top: 114, bottom: base - 2, seed: 37, moss: 0.4, shadow: 7 });
-  tower(pc, { x: cx + 18, rx: 9, top: 112, bottom: base - 2, roof: 21, eaves: true, seed: 38, moss: 0.4, shadow: 11 });
-  slit(pc, cx - 18, 134); slit(pc, cx + 17, 132);
-  ivy(pc, 131, 136, 26, 9); ivy(pc, 45, 134, 26, 15); ivy(pc, 194, 116, 40, 17); ivy(pc, 98, 130, 28, 19);
+  // the gatehouse is sized to the people and monsters that pass through it
+  masonry(pc, cx - 23, cx + 25, 94, base, (_x, y) => 0.26 + (y < 102 ? 0.1 : 0), 35);
+  curtain(pc, cx - 23, cx + 25, 94, 102, 36);
+  tower(pc, { x: cx - 25, rx: 10, top: 90, bottom: base - 2, seed: 37, moss: 0.4, shadow: 7 });
+  tower(pc, { x: cx + 27, rx: 10, top: 88, bottom: base - 2, roof: 24, eaves: true, seed: 38, moss: 0.4, shadow: 11 });
+  slit(pc, cx - 27, 112); slit(pc, cx - 25, 136); slit(pc, cx + 26, 110); slit(pc, cx + 28, 134);
+  ivy(pc, 141, 120, 38, 9); ivy(pc, 45, 134, 26, 15); ivy(pc, 194, 116, 40, 17); ivy(pc, 80, 114, 42, 19);
 
-  // deep arch, portcullis and the warm courtyard behind it
-  const gc = cx + 1, gT = 138;
-  for (let y = gT; y < base; y++) for (let x = gc - 9; x < gc + 9; x++) {
-    const nx = (x + 0.5 - gc) / 9;
-    const archTop = gT + 8 * (1 - Math.sqrt(Math.max(0, 1 - nx * nx)));
+  // deep arch, half-raised portcullis and the warm courtyard behind it
+  const gc = cx + 1, gT = 117, gw = 14;
+  for (let y = gT; y < base; y++) for (let x = gc - gw; x < gc + gw; x++) {
+    const nx = (x + 0.5 - gc) / gw;
+    const archTop = gT + 12 * (1 - Math.sqrt(Math.max(0, 1 - nx * nx)));
     if (y < archTop) continue;
-    if (y < archTop + 1.6 || Math.abs(nx) > 0.88) { pc.set(x, y, C.castle[(x + y) % 3 ? 1 : 2]); continue; }
-    if (y < archTop + 3.4 || nx < -0.68) { pc.set(x, y, C.castle[6]); continue; } // thickness of the wall
-    const bar = (x - gc + 21) % 4 === 0, rail = (y - gT) % 5 === 4;
-    if (y < base - 9 && (bar || rail)) pc.set(x, y, C.steel[bar ? 4 : 5]);
-    else if (y < base - 7 && bar) pc.set(x, y, C.steel[3]);
-    else pc.nightGlow(x, y, C.castle[y > base - 5 ? 6 : 7], ditherPick(C.windowGlow, 0.4 + (y - gT) * 0.014 + Math.abs(nx) * 0.3, x, y, 0.4));
+    if (y < archTop + 2 || Math.abs(nx) > 0.88) { pc.set(x, y, C.castle[(Math.floor(x / 2) + Math.floor(y / 3)) % 3 ? 1 : 3]); continue; }
+    if (y < archTop + 4.5 || nx < -0.68) { pc.set(x, y, C.castle[6]); continue; } // thickness of the wall
+    const bar = (x - gc + 21) % 5 === 0, rail = (y - gT) % 6 === 5, foot = base - 24;
+    if (y < foot && (bar || rail)) pc.set(x, y, C.steel[bar ? 4 : 5]);
+    else if (y < foot + 3 && bar) pc.set(x, y, C.steel[3]);
+    else pc.nightGlow(x, y, C.castle[y > base - 7 ? 6 : 7], ditherPick(C.windowGlow, 0.4 + (y - gT) * 0.009 + Math.abs(nx) * 0.3, x, y, 0.4));
   }
-  pc.light(gc, base - 10, 44, C.windowGlow[2]);
-  torch(pc, gc - 12, 146, frame);
-  torch(pc, gc + 11, 146, frame + 1);
+  pc.light(gc, base - 16, 54, C.windowGlow[2]);
+  torch(pc, gc - 18, 138, frame);
+  torch(pc, gc + 17, 138, frame + 1);
 
   // --- the 5 try banners
-  [36, 50, gc - 3, 146, 166].forEach((x, i) => banner(pc, x, i === 2 ? 120 : 136, i < triesLeft, frame + i));
+  [36, 52, gc - 3, 155, 175].forEach((x, i) => banner(pc, x, i === 2 ? 97 : 136, i < triesLeft, frame + i));
 
   // --- stony track winding down from the gate to the road
   const lump = makeNoise(55);
   for (let y = base - 1; y < H; y++) {
     const k = (y - base) / (H - base);
-    const mid = gc + Math.sin(k * Math.PI) * -6, half = 8 + k * 7 + (lump(3, y / 3) - 0.5) * 3;
+    const mid = gc + Math.sin(k * Math.PI) * -6, half = 13 + k * 3 + (lump(3, y / 3) - 0.5) * 3;
     for (let x = Math.floor(mid - half - 3); x <= mid + half + 2; x++) {
       const e = Math.abs(x + 0.5 - mid) / half;
       if (y > H - 6 && lump(x / 2.5, y / 2) < (y - H + 6) / 7) continue; // crumbles into the road
@@ -339,8 +340,8 @@ export function castle(triesLeft = 5, frame = 0): LitCanvas {
     const p = tree(kind, kind === 'pine' ? C.leafPine : C.leafGreen, seed, size);
     pc.paste(p, Math.round(x - p.w / 2), Math.round(y - p.h));
   };
-  plant('pine', 8, 182, 0.5, 1); plant('pine', 18, 186, 0.36, 3); plant('pine', 212, 184, 0.52, 2); plant('pine', 203, 188, 0.38, 5);
-  plant('bush', 134, 176, 0.62, 21); plant('bush', 88, 176, 0.5, 22); plant('bush', 143, 184, 0.5, 23); plant('bush', 128, 186, 0.45, 24);
-  plant('pine', 40, 184, 0.46, 4); plant('pine', 170, 190, 0.48, 10); plant('pine', 180, 186, 0.34, 11); plant('pine', 78, 178, 0.34, 6);
+  plant('pine', 21, 188, 0.62, 3); plant('pine', 13, 192, 0.8, 1); plant('pine', 198, 189, 0.62, 5); plant('pine', 207, 193, 0.82, 2);
+  plant('bush', 144, 178, 0.8, 21); plant('bush', 76, 180, 0.75, 22); plant('bush', 154, 188, 0.9, 23); plant('bush', 66, 190, 0.85, 24);
+  plant('pine', 40, 188, 0.6, 4); plant('pine', 180, 190, 0.6, 10);
   return pc;
 }

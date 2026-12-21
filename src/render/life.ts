@@ -2,12 +2,12 @@
 // butterflies visit flowers, chimneys smoke, leaves fall and cloud shadows slide by.
 import { rng } from '../art/pixel';
 import { C } from '../art/palette';
-import { CHIMNEY, bird, butterfly, duck, lilyPad, sheep } from '../art/props';
+import { CHIMNEY, COTTAGE, bird, butterfly, duck, lilyPad, sheep } from '../art/props';
 import type { Pt } from '../game/layout';
 import type { Fx } from './fx';
 import type { Mood } from './sky';
 import { toImage, type Img } from './spriteCache';
-import type { Prop, World } from './world';
+import { PASTURE, type Prop, type World } from './world';
 
 type Pose = [right: Img, left: Img];
 export type LifeArt = { sheep: Pose[]; duck: Pose[]; bird: Pose[]; butterflies: Img[][]; lily: Img };
@@ -36,8 +36,8 @@ export class Life {
   constructor(private art: LifeArt, private world: World, private W: number, private H: number, private groundTop: number, private mood: Mood, seed: number, private walkable: (x: number, y: number) => boolean) {
     const r = rng(seed + 77);
     const { pasture } = world;
-    if (pasture) for (let k = 0; k < 40 && this.sheep.length < 4; k++) {
-      const x = pasture.x + (r() - 0.5) * 66, y = pasture.y - r() * 22;
+    if (pasture) for (let k = 0; k < 40 && this.sheep.length < 3; k++) {
+      const x = pasture.x + (r() - 0.5) * PASTURE.w * 0.8, y = pasture.y - r() * 26;
       if (walkable(x, y)) this.sheep.push({ x, y, tx: x, ty: y, wait: r() * 6000, left: r() < 0.5, phase: r() * 1000 });
     }
     for (const m of world.meadows) if (mood !== 'night') this.flutter.push({ x: m.x, y: m.y, phase: r() * 100, art: art.butterflies[Math.floor(r() * art.butterflies.length)] });
@@ -45,7 +45,7 @@ export class Life {
       const a = r() * 6.28, d = Math.sqrt(r()) * 0.75;
       this.glints.push({ x: Math.round(p.x + Math.cos(a) * d * p.rx), y: Math.round(p.y + Math.sin(a) * d * p.ry) });
     }
-    this.chimneys = world.props.filter((p) => p.kind === 'cottage').map((p) => ({ x: p.x - 31 + CHIMNEY.x, y: p.y - 56 + CHIMNEY.y }));
+    this.chimneys = world.props.filter((p) => p.kind === 'cottage').map((p) => ({ x: p.x - COTTAGE.w / 2 + CHIMNEY.x, y: p.y - COTTAGE.h + 2 + CHIMNEY.y }));
     this.leafy = world.props.filter((p) => p.kind === 'tree' && p.imgs.length > 1);
   }
 
@@ -55,7 +55,7 @@ export class Life {
       const d = Math.hypot(s.tx - s.x, s.ty - s.y);
       if (d < 1) {
         const home = this.world.pasture!;
-        const x = home.x + (Math.random() - 0.5) * 70, y = home.y - Math.random() * 24;
+        const x = home.x + (Math.random() - 0.5) * PASTURE.w * 0.8, y = home.y - Math.random() * 26;
         if (this.walkable(x, y)) { s.tx = x; s.ty = y; s.left = x < s.x; }
         s.wait = 2500 + Math.random() * 7000;
         continue;
@@ -74,7 +74,7 @@ export class Life {
     }
     if ((this.smokeAt -= dt) < 0) {
       this.smokeAt = 190;
-      for (const p of this.chimneys) fx.add(p.x + Math.random() * 2, p.y, 3 + Math.random() * 3, -9 - Math.random() * 4, 2600, ['#d5d2c6', '#c0beb6', '#a8a8a4'], { size: 3, fade: true });
+      for (const p of this.chimneys) fx.add(p.x + Math.random() * 2, p.y, 3 + Math.random() * 3, -9 - Math.random() * 4, 2600, ['#d5d2c6', '#c0beb6', '#a8a8a4'], { size: 4, fade: true });
     }
     if ((this.leafAt -= dt) < 0 && this.leafy.length) {
       this.leafAt = 420 + Math.random() * 500;
@@ -110,8 +110,8 @@ export class Life {
     const moving = s.wait <= 0;
     const f = moving ? 2 + (Math.floor(t / 170) % 2) : Math.floor((t + s.phase) / 700) % 4 === 0 ? 1 : 0;
     c.fillStyle = 'rgba(14,17,20,0.28)';
-    c.fillRect(Math.round(s.x - 7), Math.round(s.y - 1), 14, 2);
-    c.drawImage(this.art.sheep[f][s.left ? 1 : 0], Math.round(s.x - 10), Math.round(s.y - 14));
+    c.fillRect(Math.round(s.x - 11), Math.round(s.y - 1), 22, 2);
+    c.drawImage(this.art.sheep[f][s.left ? 1 : 0], Math.round(s.x - 16), Math.round(s.y - 22));
   }
 
   /** Butterflies and birds, above the scenery. */
