@@ -17,8 +17,9 @@ A daily tower defense game in isometric pixel art. Every day there is one new si
 
 | Element | Direction |
 |---|---|
-| Projection | 3/4 top-down pixel art (2.5D), fixed camera. The map is a fixed 360×640 world, so every screen gets the same layout; extra screen space is filled with forest and sky |
-| Pixel scale | Art drawn at 1x and scaled by a whole number (2x/3x/4x) to fit the screen. Crisp, no smoothing |
+| Reference | Painterly 16-bit fantasy: weathered stone, red tile roofs, olive grass, dark pines, rocky crags, billowing clouds over snowy mountains |
+| Projection | 3/4 top-down pixel art (2.5D), fixed camera. The map is a fixed 360×640 world, so every screen gets the same layout. Wide screens show it turned a quarter turn (enemies march left to right, castle on the right) so everything is drawn 2–3× larger; distances and rules are identical |
+| Pixel scale | Art drawn at 1x, enlarged by a whole number, then fitted to the screen exactly, so the battlefield always fills the page |
 | Depth tricks | Tall towers, drop shadows, raised road and plots, parallax clouds, sorting by y position |
 | Overlay | Subtle CRT scanlines and a soft vignette over the whole page |
 | Font | Pixel / monospace font with wide letter spacing for labels ("DEPTH"-style small caps) |
@@ -43,8 +44,8 @@ A daily tower defense game in isometric pixel art. Every day there is one new si
 └──────────────────────────────┘
 ```
 
-- The road comes **down the screen** from mountains or a gate at the top to the keep at the bottom. This suits portrait phones and gives the same top-to-bottom flow as the reference.
-- On desktop the same scene is wider, with more scenery on both sides and the playfield centered.
+- On portrait phones the road runs **up the screen** to the castle at the top.
+- On wide screens the same map is turned a quarter turn: the road runs left to right to the castle on the right, and the action bar moves to the bottom-right corner.
 - A thin wave ruler runs down the right edge (`W1 … W10`) to show progress, like a depth gauge.
 
 ### UI built into the world

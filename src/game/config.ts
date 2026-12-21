@@ -20,25 +20,25 @@ export const DEFENDERS: Record<DefType, DefSpec> = {
   archer: {
     name: 'Archer', blurb: 'Fast shots. Hits flyers.', cost: 70, upgradeCost: [50, 90], hitsAir: true, magic: false, shot: 'arrow',
     levels: [
-      { dmg: 3, cooldown: 650, range: 92 },
-      { dmg: 4, cooldown: 580, range: 100 },
-      { dmg: 6, cooldown: 500, range: 108 },
+      { dmg: 3, cooldown: 650, range: 86 },
+      { dmg: 4, cooldown: 580, range: 93 },
+      { dmg: 6, cooldown: 500, range: 100 },
     ],
   },
   mage: {
     name: 'Mage', blurb: 'Arcane blast hits groups. Ignores armour. Ground only.', cost: 100, upgradeCost: [80, 130], hitsAir: false, magic: true, shot: 'magicBolt',
     levels: [
-      { dmg: 5, cooldown: 1600, range: 82, splash: 22 },
-      { dmg: 8, cooldown: 1450, range: 88, splash: 25 },
-      { dmg: 13, cooldown: 1300, range: 94, splash: 28 },
+      { dmg: 5, cooldown: 1600, range: 76, splash: 19 },
+      { dmg: 8, cooldown: 1450, range: 82, splash: 22 },
+      { dmg: 13, cooldown: 1300, range: 88, splash: 25 },
     ],
   },
   icewizard: {
     name: 'Ice Wizard', blurb: 'Slows enemies. Hits flyers.', cost: 80, upgradeCost: [60, 100], hitsAir: true, magic: false, shot: 'iceShard',
     levels: [
-      { dmg: 1, cooldown: 1100, range: 82, slow: 0.45, slowMs: 1500 },
-      { dmg: 2, cooldown: 1000, range: 90, slow: 0.55, slowMs: 1700 },
-      { dmg: 3, cooldown: 900, range: 98, slow: 0.65, slowMs: 1900 },
+      { dmg: 1, cooldown: 1100, range: 76, slow: 0.45, slowMs: 1500 },
+      { dmg: 2, cooldown: 1000, range: 84, slow: 0.55, slowMs: 1700 },
+      { dmg: 3, cooldown: 900, range: 91, slow: 0.65, slowMs: 1900 },
     ],
   },
 };

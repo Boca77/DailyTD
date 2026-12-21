@@ -1,15 +1,19 @@
 """Turn a generated walk/idle video (flat magenta background) into a sprite module.
 
 Finds one loop of the animation, picks evenly spaced frames, shrinks them to game
-size, maps every pixel to the game's palette ramps and writes a TypeScript module
+size, reduces it to a small palette and writes a TypeScript module
 that src/art/imported.ts turns into LitCanvas frames.
 
-    python -I scripts/video-to-sprite.py art/raw/orc_walk.mp4 orc_walk \
-        --height 35 --frames 6 --ramps orc,leather,steel,bone,wood
+    python -I scripts/video-to-sprite.py art/raw/orc_walk.mp4 orc_walk --height 44 --frames 8
+
+By default the palette is picked from the video itself, so the sprite keeps the colours
+of the source art. Pass --ramps to snap to ramps from palette.ts instead.
+scripts/make-sprites.sh holds the exact commands for every character.
 
 Needs: opencv-python, numpy.
 """
 import argparse
+import colorsys
 import re
 from pathlib import Path
 
@@ -30,6 +34,43 @@ def read_palette(ramps):
         colours += re.findall(r"#[0-9a-fA-F]{6}", m.group(1))
     eye = re.search(r"eye:\s*'(#[0-9a-fA-F]{6})'", src).group(1)
     return list(dict.fromkeys(colours + [eye])), eye
+
+
+def lift(rgb, gamma, sat):
+    """Brighten midtones and push saturation, so small sprites stand out from the grass."""
+    v = (rgb.astype(np.float32) / 255) ** gamma
+    grey = v.mean(-1, keepdims=True)
+    return (np.clip(grey + (v - grey) * sat, 0, 1) * 255).astype(np.uint8)
+
+
+def sharpen(rgb, amount):
+    """Undo the softness of the area downscale, so pixels read as pixel art."""
+    blur = cv2.GaussianBlur(rgb, (0, 0), 0.8).astype(np.float32)
+    return np.clip(rgb + (rgb - blur) * amount, 0, 255).astype(np.uint8)
+
+
+def adaptive_palette(pixels, k):
+    """k representative colours of the sprite (k-means in Lab)."""
+    lab = cv2.cvtColor(pixels[None], cv2.COLOR_RGB2LAB)[0].astype(np.float32)
+    cv2.setRNGSeed(7)
+    crit = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 40, 0.5)
+    _, _, centers = cv2.kmeans(lab, k, None, crit, 3, cv2.KMEANS_PP_CENTERS)
+    rgb = cv2.cvtColor(centers[None].round().astype(np.uint8), cv2.COLOR_LAB2RGB)[0]
+    return list(dict.fromkeys("#%02x%02x%02x" % tuple(int(v) for v in c) for c in rgb))
+
+
+# Colours that stay lit at night, by (hue range in degrees, min saturation, min value)
+GLOWS = {"cyan": (170, 205, 0.22, 0.88), "purple": (265, 310, 0.25, 0.85), "yellow": (38, 62, 0.6, 0.85), "none": None}
+
+
+def glow_colours(palette, kind):
+    rule = GLOWS[kind]
+    out = []
+    for h in palette if rule else []:
+        hue, s, v = colorsys.rgb_to_hsv(*(int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)))
+        if rule[0] <= hue * 360 <= rule[1] and s >= rule[2] and v >= rule[3]:
+            out.append(h)
+    return out
 
 
 KEY = "magenta"
@@ -56,7 +97,12 @@ def main():
     ap.add_argument("name", help="sprite id, e.g. orc_walk")
     ap.add_argument("--height", type=int, required=True, help="sprite height in px, feet to top")
     ap.add_argument("--frames", type=int, default=6)
-    ap.add_argument("--ramps", required=True, help="comma-separated ramp names from palette.ts")
+    ap.add_argument("--ramps", help="snap to these ramps from palette.ts (comma-separated) instead of the video's own colours")
+    ap.add_argument("--colours", type=int, default=44, help="palette size when --ramps is not given (max 61)")
+    ap.add_argument("--glow", choices=list(GLOWS), default="none", help="which bright colours stay lit at night")
+    ap.add_argument("--gamma", type=float, default=0.82, help="below 1 brightens midtones")
+    ap.add_argument("--sat", type=float, default=1.12)
+    ap.add_argument("--sharpen", type=float, default=0.7)
     ap.add_argument("--min-period", type=int, default=20, help="shortest loop to accept, in video frames")
     ap.add_argument("--key", choices=["magenta", "green"], default="magenta", help="flat background colour")
     ap.add_argument("--picks", help="exact video frame indices to use, e.g. 10,18,24,31 (skips loop detection)")
@@ -123,21 +169,35 @@ def main():
         x0, x1 = max(0, int(cx - half)), min(W_src, int(np.ceil(cx + half)))
         y0, y1 = min(ly0, y0), ly1           # feet stay on the same line; nothing below them
 
-    palette, eye = read_palette(a.ramps.split(","))
-    pal = np.array([[int(h[i:i + 2], 16) for i in (1, 3, 5)] for h in palette], np.uint8)
-    pal_lab = cv2.cvtColor(pal[None], cv2.COLOR_RGB2LAB)[0].astype(np.float32)
-
     ch = max(1, round((y1 - y0) * scale))
     cw = max(1, round((x1 - x0) * scale))
     pad = 2                      # room for the selective outline added in TS
     W, H = cw + pad * 2, ch + pad * 2
-    rows_out = []
+    cuts = []
     for i in picks:
         crop = frames[i][y0:y1, x0:x1]
-        rgb = cv2.resize(crop, (cw, ch), interpolation=cv2.INTER_AREA)
-        alpha = cv2.resize((~is_bg(crop)).astype(np.float32), (cw, ch), interpolation=cv2.INTER_AREA) >= 0.6
+        bg = is_bg(crop)
+        # Average only the character's own pixels, so the key colour never bleeds into the edge.
+        cover = cv2.resize((~bg).astype(np.float32), (cw, ch), interpolation=cv2.INTER_AREA)
+        fg = cv2.resize(crop.astype(np.float32) * (~bg)[..., None], (cw, ch), interpolation=cv2.INTER_AREA)
+        rgb = np.clip(fg / np.maximum(cover, 1e-3)[..., None], 0, 255).astype(np.uint8)
+        alpha = cover >= 0.5
         r, g, b = (rgb[..., k].astype(int) for k in range(3))
         alpha &= ~fringe(r, g, b)
+        rgb = lift(sharpen(rgb, a.sharpen), a.gamma, a.sat)
+        cuts.append((rgb, alpha))
+
+    if a.ramps:
+        palette, eye = read_palette(a.ramps.split(","))
+        glow = [eye]
+    else:
+        palette = adaptive_palette(np.concatenate([rgb[al] for rgb, al in cuts]), min(a.colours, len(CHARS) - 1))
+        glow = glow_colours(palette, a.glow)
+    pal = np.array([[int(h[i:i + 2], 16) for i in (1, 3, 5)] for h in palette], np.uint8)
+    pal_lab = cv2.cvtColor(pal[None], cv2.COLOR_RGB2LAB)[0].astype(np.float32)
+
+    rows_out = []
+    for rgb, alpha in cuts:
         lab = cv2.cvtColor(np.ascontiguousarray(rgb), cv2.COLOR_RGB2LAB).reshape(-1, 3).astype(np.float32)
         idx = np.argmin(((lab[:, None] - pal_lab[None]) ** 2).sum(-1), axis=1).reshape(ch, cw)
 
@@ -170,7 +230,7 @@ def main():
         f"  h: {H},",
         f"  anchorY: {pad + ch - 1},",
         f"  videoFrameMs: {frame_ms},",
-        f"  glow: ['{eye}'],",
+        "  glow: [" + ", ".join(f"'{c}'" for c in glow) + "],",
         "  palette: [" + ", ".join(f"'{c}'" for c in palette) + "],",
         "  frames: [",
     ]

@@ -1,5 +1,6 @@
 // Game state and simulation. No rendering here; the renderer and the React UI
-// both read from this object. Everything is in world coordinates and ms.
+// both read from this object. Positions are ground coordinates on the map plus a height
+// `z` above the ground, all in world px and ms, so any view of the map can draw them.
 import {
   CYCLOPS_STUN, DEFENDERS, DRAGON_FIRE, ENEMIES, KEEP_HP, SELL_REFUND, START_GOLD, WAVE_COUNT,
   type DefType, type EnemyType,
@@ -12,22 +13,42 @@ export type Phase = 'ready' | 'build' | 'wave' | 'won' | 'lost';
 /** How long a defender shows its attack pose after each shot (ms). */
 export const ATTACK_MS = 340;
 
+/** How long effects stay in the list (ms). */
+const EFFECT_MS = 900;
+
+/** Heights in world px: how high the dragon flies, and where shots leave and land. */
+export const FLY_Z = 36;
+const MUZZLE_Z: Record<DefType, number> = { archer: 32, mage: 44, icewizard: 48 };
+const CHEST_Z: Record<EnemyType, number> = { goblin: 14, orc: 20, cyclops: 30, dragon: FLY_Z + 6 };
+
 export type Enemy = {
   id: number; type: EnemyType; s: number; hp: number; maxHp: number;
-  x: number; y: number; flip: boolean; flying: boolean;
+  x: number; y: number;
+  /** walking direction on the map */
+  dx: number; dy: number; flying: boolean;
   slowUntil: number; slowAmt: number; nextAbility: number; offset: number; hitUntil: number;
 };
 export type Defender = {
   id: number; spot: number; type: DefType; level: 0 | 1 | 2;
-  x: number; y: number; cd: number; flip: boolean; attackUntil: number; stunUntil: number;
+  x: number; y: number; cd: number;
+  /** direction the defender faces on the map */
+  dx: number; dy: number; attackUntil: number; stunUntil: number;
   invested: number; offset: number;
 };
 export type Shot = {
   id: number; kind: 'arrow' | 'magicBolt' | 'iceShard' | 'fireball';
-  x: number; y: number; targetEnemy?: number; targetDef?: number; tx: number; ty: number;
+  x: number; y: number; z: number; targetEnemy?: number; targetDef?: number; tx: number; ty: number; tz: number;
+  /** distance to the target when fired */
+  d0: number;
   dmg: number; magic: boolean; splash: number; slow: number; slowMs: number; speed: number;
 };
-export type Effect = { kind: 'hit' | 'death' | 'coin' | 'smash' | 'keep'; x: number; y: number; t0: number; color: string };
+export type Effect = {
+  id: number; kind: 'hit' | 'death' | 'coin' | 'smash' | 'keep'; x: number; y: number; z: number; t0: number; color: string;
+  /** gold earned (coin) */
+  value?: number;
+  /** who died (death) */
+  enemy?: EnemyType;
+};
 
 export type Result = { won: boolean; score: number; wave: number; hp: number; kills: number; breakdown: [string, number][] };
 
@@ -143,12 +164,26 @@ export class Game {
     const p = this.layout.spots[spot];
     this.gold -= spec.cost;
     this.defenders.push({
-      id: this.nextId++, spot, type, level: 0, x: p.x, y: p.y, cd: 300, flip: p.x > this.layout.gate.x,
+      id: this.nextId++, spot, type, level: 0, x: p.x, y: p.y, cd: 300, ...this.towardRoad(p),
       attackUntil: 0, stunUntil: 0, invested: spec.cost, offset: (spot * 377) % 1000,
     });
     this.selectedSpot = null;
     this.changed();
     return true;
+  }
+
+  /** Direction from a spot to the nearest piece of road. */
+  private towardRoad(p: { x: number; y: number }): { dx: number; dy: number } {
+    let best = this.layout.path[0], bestD = Infinity;
+    for (const q of this.layout.path) {
+      const d = Math.hypot(q.x - p.x, q.y - p.y);
+      if (d < bestD) { bestD = d; best = q; }
+    }
+    return { dx: best.x - p.x, dy: best.y - p.y };
+  }
+
+  private effect(e: Omit<Effect, 'id' | 't0'>): void {
+    this.effects.push({ ...e, id: this.nextId++, t0: this.time });
   }
 
   upgradeCost(d: Defender): number | null {
@@ -185,7 +220,11 @@ export class Game {
 
   update(realDt: number): void {
     if (this.phase !== 'wave') {
-      this.effects = this.effects.filter((e) => this.time - e.t0 < 600);
+      // the clock keeps running between waves so the last effects can finish
+      if (this.effects.length) {
+        this.time += Math.min(100, realDt);
+        this.effects = this.effects.filter((e) => this.time - e.t0 < EFFECT_MS);
+      }
       return;
     }
     // fixed sub-steps keep the simulation stable at 2x
@@ -208,7 +247,7 @@ export class Game {
       const { type } = this.queue.shift()!;
       const spec = ENEMIES[type];
       const e: Enemy = {
-        id: this.nextId++, type, s: 0, hp: spec.hp, maxHp: spec.hp, x: 0, y: 0, flip: false, flying: spec.flying,
+        id: this.nextId++, type, s: 0, hp: spec.hp, maxHp: spec.hp, x: 0, y: 0, dx: 0, dy: -1, flying: spec.flying,
         slowUntil: 0, slowAmt: 0, nextAbility: t + 2500, offset: Math.floor(Math.random() * 1000), hitUntil: 0,
       };
       this.placeEnemy(e);
@@ -228,7 +267,7 @@ export class Game {
         for (const d of this.defenders) {
           if (Math.hypot(d.x - e.x, d.y - e.y) < CYCLOPS_STUN.radius) { d.stunUntil = t + CYCLOPS_STUN.ms; hit = true; }
         }
-        if (hit) this.effects.push({ kind: 'smash', x: e.x, y: e.y, t0: t, color: '#e0c890' });
+        if (hit) this.effect({ kind: 'smash', x: e.x, y: e.y, z: 0, color: '#e0c890' });
       }
       if (e.type === 'dragon' && t >= e.nextAbility) {
         e.nextAbility = t + DRAGON_FIRE.every;
@@ -236,7 +275,8 @@ export class Game {
         if (targets.length) {
           const d = targets[Math.floor(Math.random() * targets.length)];
           this.shots.push({
-            id: this.nextId++, kind: 'fireball', x: e.x + (e.flip ? -30 : 30), y: e.y - 30, targetDef: d.id, tx: d.x, ty: d.y - 20,
+            id: this.nextId++, kind: 'fireball', x: e.x, y: e.y, z: FLY_Z + 8, targetDef: d.id, tx: d.x, ty: d.y, tz: 24,
+            d0: Math.hypot(d.x - e.x, d.y - e.y, FLY_Z - 16),
             dmg: 0, magic: true, splash: 0, slow: 0, slowMs: 0, speed: 0.11,
           });
         }
@@ -248,7 +288,7 @@ export class Game {
     if (arrived.length) {
       for (const e of arrived) {
         this.hp = Math.max(0, this.hp - ENEMIES[e.type].damage);
-        this.effects.push({ kind: 'keep', x: this.layout.gate.x, y: this.layout.gate.y - 20, t0: t, color: '#e04828' });
+        this.effect({ kind: 'keep', x: this.layout.gate.x, y: this.layout.gate.y, z: 0, color: '#e04828' });
       }
       this.enemies = this.enemies.filter((e) => !arrived.includes(e));
       dirty = true;
@@ -263,19 +303,19 @@ export class Game {
       let best: Enemy | null = null, bestProgress = -1;
       for (const e of this.enemies) {
         if (e.flying && !spec.hitsAir) continue;
-        if (Math.hypot(e.x - d.x, (e.y - d.y) * 1.15) > lv.range) continue;
+        if (Math.hypot(e.x - d.x, e.y - d.y) > lv.range) continue;
         const progress = e.s / this.travel(e);
         if (progress > bestProgress) { best = e; bestProgress = progress; }
       }
       if (!best) continue;
-      d.flip = best.x < d.x;
+      d.dx = best.x - d.x; d.dy = best.y - d.y;
       if (d.cd > 0) continue;
       d.cd = lv.cooldown;
       d.attackUntil = t + ATTACK_MS;
-      const mx = d.x + (d.flip ? -10 : 10);
-      const my = d.y - (d.type === 'icewizard' ? 44 : d.type === 'mage' ? 26 : 22);
+      const z = MUZZLE_Z[d.type], tz = CHEST_Z[best.type];
       this.shots.push({
-        id: this.nextId++, kind: spec.shot, x: mx, y: my, targetEnemy: best.id, tx: best.x, ty: best.y,
+        id: this.nextId++, kind: spec.shot, x: d.x, y: d.y, z, targetEnemy: best.id, tx: best.x, ty: best.y, tz,
+        d0: Math.hypot(best.x - d.x, best.y - d.y, tz - z),
         dmg: lv.dmg, magic: spec.magic, splash: lv.splash ?? 0, slow: lv.slow ?? 0, slowMs: lv.slowMs ?? 0,
         speed: spec.shot === 'magicBolt' ? 0.17 : 0.24,
       });
@@ -285,29 +325,30 @@ export class Game {
     for (const s of this.shots) {
       if (s.targetEnemy !== undefined) {
         const e = this.enemies.find((x) => x.id === s.targetEnemy);
-        if (e) { s.tx = e.x; s.ty = e.y - (e.flying ? 40 : 12); }
+        if (e) { s.tx = e.x; s.ty = e.y; }
       } else if (s.targetDef !== undefined) {
         const d = this.defenders.find((x) => x.id === s.targetDef);
-        if (d) { s.tx = d.x; s.ty = d.y - 20; }
+        if (d) { s.tx = d.x; s.ty = d.y; }
       }
-      const dist = Math.hypot(s.tx - s.x, s.ty - s.y);
+      const dist = Math.hypot(s.tx - s.x, s.ty - s.y, s.tz - s.z);
       const stepLen = s.speed * dt;
       if (dist > stepLen) {
         s.x += ((s.tx - s.x) / dist) * stepLen;
         s.y += ((s.ty - s.y) / dist) * stepLen;
+        s.z += ((s.tz - s.z) / dist) * stepLen;
         continue;
       }
       s.speed = -1; // spent
       if (s.kind === 'fireball') {
         const d = this.defenders.find((x) => x.id === s.targetDef);
         if (d) d.stunUntil = t + DRAGON_FIRE.ms;
-        this.effects.push({ kind: 'hit', x: s.tx, y: s.ty, t0: t, color: '#ff8030' });
+        this.effect({ kind: 'hit', x: s.tx, y: s.ty, z: s.tz, color: '#ff8030' });
         continue;
       }
       const color = s.kind === 'arrow' ? '#fffaf0' : s.kind === 'iceShard' ? '#9ce4f8' : '#f0a8ff';
-      this.effects.push({ kind: 'hit', x: s.tx, y: s.ty, t0: t, color });
+      this.effect({ kind: 'hit', x: s.tx, y: s.ty, z: s.tz, color });
       const victims = s.splash
-        ? this.enemies.filter((e) => !e.flying && Math.hypot(e.x - s.tx, (e.y - 12 - s.ty) * 1.3) <= s.splash)
+        ? this.enemies.filter((e) => !e.flying && Math.hypot(e.x - s.tx, e.y - s.ty) <= s.splash)
         : this.enemies.filter((e) => e.id === s.targetEnemy);
       for (const e of victims) {
         const armor = s.magic ? 0 : ENEMIES[e.type].armor;
@@ -330,14 +371,15 @@ export class Game {
         this.gold += spec.gold;
         this.score += spec.score;
         this.kills++;
-        this.effects.push({ kind: 'death', x: e.x, y: e.y - (e.flying ? 40 : 10), t0: t, color: '#ffffff' });
-        this.effects.push({ kind: 'coin', x: e.x, y: e.y - (e.flying ? 50 : 20), t0: t, color: '#ffe070' });
+        const z = e.flying ? FLY_Z : 0;
+        this.effect({ kind: 'death', x: e.x, y: e.y, z, color: '#ffffff', enemy: e.type });
+        this.effect({ kind: 'coin', x: e.x, y: e.y, z: z + 26, color: '#ffe070', value: spec.gold });
       }
       const ids = new Set(dead.map((e) => e.id));
       this.enemies = this.enemies.filter((e) => !ids.has(e.id));
       dirty = true;
     }
-    this.effects = this.effects.filter((e) => t - e.t0 < 700);
+    this.effects = this.effects.filter((e) => t - e.t0 < EFFECT_MS);
 
     // wave cleared
     if (!this.queue.length && !this.enemies.length) {
@@ -365,12 +407,10 @@ export class Game {
       const len = this.travel(e), k = Math.min(1, e.s / len);
       e.x = f.x + (g.x - f.x) * k;
       e.y = f.y + (g.y - 10 - f.y) * k;
-      e.flip = g.x < f.x;
+      e.dx = g.x - f.x; e.dy = g.y - f.y;
       return;
     }
-    const [x, y, dx] = pointOnPath(this.layout, e.s);
-    e.x = x; e.y = y;
-    if (Math.abs(dx) > 0.4) e.flip = dx < 0;
+    [e.x, e.y, e.dx, e.dy] = pointOnPath(this.layout, e.s);
   }
 
   private finish(won: boolean): void {

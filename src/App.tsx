@@ -29,6 +29,8 @@ export function App() {
   torchRef.current = torch;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sceneRef = useRef<KingdomScene | null>(null);
+  /** Counts view changes; re-renders whatever is pinned to the map. */
+  const [, setLayouts] = useState(0);
   const triesLeft = TRIES_PER_DAY - record.triesUsed;
   /** Practice replay: free, not saved, does not touch tries, best or streak. Temporary. */
   const [practice, setPractice] = useState(false);
@@ -44,6 +46,7 @@ export function App() {
     const scene = new KingdomScene(canvasRef.current!, game, mood);
     scene.torch = torchRef.current; // a rebuilt scene keeps the torch as the button shows it
     sceneRef.current = scene;
+    scene.onLayout = () => setLayouts((n) => n + 1);
     scene.start();
     return () => scene.stop();
   }, [game, mood]);

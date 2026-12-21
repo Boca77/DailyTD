@@ -21,6 +21,7 @@ export type IndexedSheet = {
 
 export function indexedFrame(sheet: IndexedSheet, frame: number): LitCanvas {
   const pc = new LitCanvas(sheet.w, sheet.h);
+  let gx = 0, gy = 0, gn = 0;
   const rows = sheet.frames[frame % sheet.frames.length];
   for (let y = 0; y < sheet.h; y++) {
     const row = rows[y];
@@ -28,10 +29,12 @@ export function indexedFrame(sheet: IndexedSheet, frame: number): LitCanvas {
       const ch = row[x];
       if (ch === '.') continue;
       const c = sheet.palette[CHARS.indexOf(ch)];
-      if (sheet.glow.includes(c)) pc.glow(x, y, c);
+      if (sheet.glow.includes(c)) { pc.glow(x, y, c); gx += x; gy += y; gn++; }
       else pc.set(x, y, c);
     }
   }
+  // a staff crystal or a magic orb also lights its surroundings
+  if (gn > 5) pc.light(gx / gn, gy / gn, 22, sheet.glow[0]);
   selectiveOutline(pc, 0.65);
   return pc;
 }

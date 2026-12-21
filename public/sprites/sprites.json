@@ -1,72 +1,72 @@
 {
   "archer": {
-    "frameWidth": 34,
-    "frameHeight": 44,
-    "frames": 4,
-    "frameMs": 320,
+    "frameWidth": 35,
+    "frameHeight": 54,
+    "frames": 6,
+    "frameMs": 213.33333333333334,
     "kind": "defender"
   },
   "archer_attack": {
-    "frameWidth": 34,
-    "frameHeight": 44,
-    "frames": 2,
-    "frameMs": 180,
+    "frameWidth": 44,
+    "frameHeight": 58,
+    "frames": 4,
+    "frameMs": 85,
     "kind": "defender"
   },
   "mage": {
-    "frameWidth": 36,
-    "frameHeight": 48,
-    "frames": 4,
-    "frameMs": 300,
+    "frameWidth": 38,
+    "frameHeight": 57,
+    "frames": 6,
+    "frameMs": 200,
     "kind": "defender"
   },
   "mage_attack": {
-    "frameWidth": 36,
-    "frameHeight": 48,
-    "frames": 2,
-    "frameMs": 160,
+    "frameWidth": 38,
+    "frameHeight": 57,
+    "frames": 6,
+    "frameMs": 86.66666666666667,
     "kind": "defender"
   },
   "icewizard": {
-    "frameWidth": 38,
-    "frameHeight": 54,
-    "frames": 4,
-    "frameMs": 340,
+    "frameWidth": 45,
+    "frameHeight": 62,
+    "frames": 6,
+    "frameMs": 226.66666666666666,
     "kind": "defender"
   },
   "icewizard_attack": {
-    "frameWidth": 38,
-    "frameHeight": 54,
-    "frames": 2,
-    "frameMs": 160,
+    "frameWidth": 45,
+    "frameHeight": 62,
+    "frames": 6,
+    "frameMs": 86.66666666666667,
     "kind": "defender"
   },
   "goblin": {
-    "frameWidth": 28,
-    "frameHeight": 28,
-    "frames": 4,
-    "frameMs": 110,
+    "frameWidth": 36,
+    "frameHeight": 38,
+    "frames": 8,
+    "frameMs": 65,
     "kind": "enemy"
   },
   "orc": {
     "frameWidth": 38,
-    "frameHeight": 38,
-    "frames": 4,
-    "frameMs": 160,
+    "frameHeight": 49,
+    "frames": 8,
+    "frameMs": 100,
     "kind": "enemy"
   },
   "cyclops": {
-    "frameWidth": 52,
-    "frameHeight": 62,
-    "frames": 4,
-    "frameMs": 220,
+    "frameWidth": 61,
+    "frameHeight": 72,
+    "frames": 8,
+    "frameMs": 131.25,
     "kind": "enemy"
   },
   "dragon": {
-    "frameWidth": 109,
-    "frameHeight": 83,
-    "frames": 4,
-    "frameMs": 140,
+    "frameWidth": 131,
+    "frameHeight": 88,
+    "frames": 8,
+    "frameMs": 80,
     "kind": "boss"
   },
   "arrow": {

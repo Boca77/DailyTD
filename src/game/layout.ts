@@ -1,10 +1,35 @@
 // The daily map in fixed world coordinates, so every player and every screen
-// size gets exactly the same road, defender spots and distances.
+// size gets exactly the same road, defender spots and distances. The renderer may
+// turn the whole map a quarter turn for wide screens; the rules never notice.
 import { rng } from '../art/pixel';
-import { roadDistance, type Pt } from '../render/terrain';
+
+export type Pt = { x: number; y: number };
+
+/** Distance from every map pixel to the road, exact up to `reach` (1e6 beyond it). */
+export function roadDistance(W: number, H: number, road: Pt[], reach: number): Float32Array {
+  const dist = new Float32Array(W * H).fill(1e6);
+  let last: Pt | null = null;
+  for (const p of road) {
+    // samples closer than 2px add nothing visible
+    if (last && Math.hypot(p.x - last.x, p.y - last.y) < 2) continue;
+    last = p;
+    const x0 = Math.max(0, Math.floor(p.x - reach)), x1 = Math.min(W - 1, Math.ceil(p.x + reach));
+    const y0 = Math.max(0, Math.floor(p.y - reach)), y1 = Math.min(H - 1, Math.ceil(p.y + reach));
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const dx = x + 0.5 - p.x, dy = y + 0.5 - p.y;
+      const d = dx * dx + dy * dy;
+      const i = y * W + x;
+      if (d < dist[i]) dist[i] = d;
+    }
+  }
+  for (let i = 0; i < dist.length; i++) dist[i] = dist[i] === 1e6 ? 1e6 : Math.sqrt(dist[i]);
+  return dist;
+}
 
 export const WORLD_W = 360;
 export const WORLD_H = 640;
+/** Straight approach in front of the gate, kept free of spots so the castle has room. */
+const AVENUE = 92;
 
 export type Layout = {
   seed: number;
@@ -28,12 +53,12 @@ export function generateLayout(seed: number): Layout {
   const groundTop = 70;
   const gate = { x: W / 2, y: groundTop + 74 };
 
-  const pts: Pt[] = [{ x: W / 2, y: gate.y + 2 }, { x: W / 2, y: gate.y + 26 }];
+  const pts: Pt[] = [{ x: W / 2, y: gate.y + 2 }, { x: W / 2, y: gate.y + AVENUE }];
   const amp = 108;
   const n = 4;
   let side = r() < 0.5 ? -1 : 1;
   for (let i = 1; i <= n; i++) {
-    const y = gate.y + 26 + ((H + 30 - gate.y - 26) * i) / n;
+    const y = gate.y + AVENUE + ((H + 30 - gate.y - AVENUE) * i) / n;
     pts.push({ x: W / 2 + side * amp * (0.55 + r() * 0.45), y });
     side = -side;
   }
@@ -71,7 +96,7 @@ export function generateLayout(seed: number): Layout {
     const nx = -(b.y - a.y) / len, ny = (b.x - a.x) / len;
     for (const sgn of [flip, -flip]) {
       const p = { x: Math.round(path[i].x + nx * sgn * (roadHalf + 20)), y: Math.round(path[i].y + ny * sgn * (roadHalf + 20)) };
-      if (p.x < 20 || p.x > W - 20 || p.y > H - 24 || p.y < gate.y + 30) continue;
+      if (p.x < 20 || p.x > W - 20 || p.y > H - 24 || p.y < gate.y + AVENUE + 14) continue;
       if (distAt(p.x, p.y) < roadHalf + 14) continue;
       if (spots.some((q) => Math.hypot(q.x - p.x, q.y - p.y) < 38)) continue;
       spots.push(p);
@@ -83,11 +108,11 @@ export function generateLayout(seed: number): Layout {
   return { seed, groundTop, gate, road, roadHalf, path, pathLen, total, spots, flyFrom: { x: W / 2 + (r() < 0.5 ? -1 : 1) * 120, y: H + 40 } };
 }
 
-/** Position along the walking path, s measured from the spawn. Returns [x, y, dx]. */
-export function pointOnPath(l: Layout, s: number): [number, number, number] {
+/** Position along the walking path, s measured from the spawn. Returns [x, y, dx, dy]. */
+export function pointOnPath(l: Layout, s: number): [number, number, number, number] {
   const target = Math.max(0, Math.min(l.total, s));
   let lo = 0, hi = l.pathLen.length - 1;
   while (lo < hi) { const m = (lo + hi) >> 1; if (l.pathLen[m] < target) lo = m + 1; else hi = m; }
   const p = l.path[lo], q = l.path[Math.min(l.path.length - 1, lo + 3)];
-  return [p.x, p.y, q.x - p.x];
+  return [p.x, p.y, q.x - p.x, q.y - p.y];
 }

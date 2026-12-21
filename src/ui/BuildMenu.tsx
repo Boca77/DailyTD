@@ -1,17 +1,36 @@
+import { useEffect, useRef } from 'react';
+import { SPRITES } from '../art/index';
 import type { Game } from '../game/game';
 import { DEFENDERS, type DefType } from '../game/config';
 
-type Props = { game: Game; spot: number; gold: number; anchor: { x: number; y: number } };
+type Props = { game: Game; spot: number; gold: number; anchor: { x: number; y: number; bodyH: number } };
 
-const ICON: Record<DefType, string> = { archer: '🏹', mage: '🔮', icewizard: '❄' };
+/** Hero portrait: head and shoulders cut from the idle sprite. */
+function Portrait({ type }: { type: DefType }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const cv = ref.current!, def = SPRITES.find((s) => s.id === type)!;
+    const pc = def.draw(0);
+    const src = document.createElement('canvas');
+    src.width = pc.w; src.height = pc.h;
+    src.getContext('2d')!.putImageData(new ImageData(pc.toRGBA() as Uint8ClampedArray<ArrayBuffer>, pc.w, pc.h), 0, 0);
+    const g = cv.getContext('2d')!;
+    g.clearRect(0, 0, cv.width, cv.height);
+    g.drawImage(src, Math.round((cv.width - pc.w) / 2), 1);
+  }, [type]);
+  return <canvas ref={ref} width={34} height={30} className="menu-portrait" aria-hidden />;
+}
 
 export function BuildMenu({ game, spot, gold, anchor }: Props) {
   const d = game.defenderAt(spot);
-  const width = 220;
+  const wide = window.innerWidth >= 900;
+  const width = wide ? 290 : 250;
   const left = Math.max(8, Math.min(window.innerWidth - width - 8, anchor.x - width / 2));
-  // open above the spot if it is low on the screen
-  const below = anchor.y < window.innerHeight * 0.55;
-  const style: React.CSSProperties = below ? { left, top: anchor.y + 14, width } : { left, bottom: window.innerHeight - anchor.y + 46, width };
+  // open above the spot if it is low on the screen, clear of whoever stands on it
+  const below = anchor.y < window.innerHeight * 0.52;
+  const style: React.CSSProperties = below
+    ? { left, top: anchor.y + 20, width }
+    : { left, bottom: window.innerHeight - anchor.y + (d ? anchor.bodyH + 6 : 22), width };
 
   return (
     <div className="build-menu" style={style} onPointerDown={(e) => e.stopPropagation()}>
@@ -23,7 +42,7 @@ export function BuildMenu({ game, spot, gold, anchor }: Props) {
             const afford = gold >= s.cost;
             return (
               <button key={t} className="menu-row" disabled={!afford} onClick={() => game.place(spot, t)}>
-                <span className="menu-icon">{ICON[t]}</span>
+                <Portrait type={t} />
                 <span className="menu-text">
                   <span className="menu-name">{s.name}</span>
                   <span className="menu-blurb">{s.blurb}</span>
@@ -36,7 +55,7 @@ export function BuildMenu({ game, spot, gold, anchor }: Props) {
       ) : (
         <>
           <div className="menu-title">
-            {ICON[d.type]} {DEFENDERS[d.type].name} <span className="menu-level">Lv {d.level + 1}</span>
+            {DEFENDERS[d.type].name} <span className="menu-level">Lv {d.level + 1}</span>
           </div>
           {(() => {
             const cost = game.upgradeCost(d);

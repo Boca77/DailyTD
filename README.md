@@ -12,8 +12,8 @@ npm run simulate  # bot plays a siege headless (balance check): npm run simulate
 See [docs/DESIGN.md](docs/DESIGN.md) for the design.
 
 - `src/game/`: game rules: daily seed, map layout, waves, combat, saved tries
-- `src/art/`: art drawn in code (environment, castle, placeholder characters)
-- `src/render/`: canvas renderer (terrain, forest, lighting moods, units)
+- `src/art/`: art drawn in code (castle, trees, buildings) and `generated/` characters. `scripts/make-sprites.sh` rebuilds the characters from `art/raw/`
+- `src/render/`: canvas renderer: `view.ts` (turns and zooms the map to fit), `world.ts` (plants the scenery), `life.ts` (sheep, birds, smoke), `fx.ts` (sparks, gold numbers), lighting moods, units
 - `src/ui/`: React HUD, build menu, notice and results scroll
 
 Add `?time=day`, `?time=dusk` or `?time=night` to the URL to preview a lighting mood.

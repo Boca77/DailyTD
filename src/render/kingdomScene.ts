@@ -1,105 +1,124 @@
 // Full-page living kingdom in 3/4 top-down view, drawing a live Game.
-// The daily map lives in fixed world coordinates (WORLD_W x WORLD_H); the view
-// fits it on screen and fills the rest of the page with more forest and sky.
+// The scene is drawn at 1 world px = 1 canvas px, then enlarged to the screen. view.ts
+// picks how the map is turned and zoomed; world.ts plants the scenery around it.
 
 import { SPRITES } from '../art/index';
-import { LitCanvas, fbm, makeNoise, rng, type Ramp } from '../art/pixel';
-import { C, SKY } from '../art/palette';
-import { castle } from '../art/scenery';
-import { rock, tree, type TreeKind } from '../art/foliage';
-import { buildAnim, drawAnim, pixelEllipse, toImage, type Anim, type GlowQueue, type Img, type LightQueue } from './spriteCache';
-import { paintTerrain, roadDistance, type Pt } from './terrain';
-import { WORLD_H, WORLD_W } from '../game/layout';
-import { DEFENDERS, ENEMIES } from '../game/config';
-import { ATTACK_MS, type Game } from '../game/game';
+import { rng } from '../art/pixel';
+import { arrow, iceShard } from '../art/projectiles';
+import { MILL_HUB, SAIL_FRAMES, sails } from '../art/props';
+import { CASTLE, castle } from '../art/scenery';
+import { DEFENDERS } from '../game/config';
+import { ATTACK_MS, FLY_Z, type Defender, type Effect, type Enemy, type Game, type Shot } from '../game/game';
+import { roadDistance, type Pt } from '../game/layout';
+import { Fx } from './fx';
+import { Life, buildLifeArt, type LifeArt } from './life';
+import { paintCloud, paintCloudShadow, paintSky, type Mood } from './sky';
+import { buildAnim, drawAnim, pixelEllipse, rotations, toImage, type Anim, type GlowQueue, type Img, type LightQueue } from './spriteCache';
+import { paintTerrain, pondAt } from './terrain';
+import { fitCamera, toView, viewDx, type Camera } from './view';
+import { SWAY, buildScenery, plantWorld, type Prop, type Rect, type Scenery, type World } from './world';
 
-export type Mood = 'day' | 'dusk' | 'night';
+export type { Mood };
 
-type Prop = Pt & { img: Img };
 type Mote = { x: number; y: number; vx: number; vy: number; phase: number };
+type Stand = { y: number; draw: () => void };
 
-const SHADOW = 'rgba(16,12,40,0.35)';
+const SHADOW = 'rgba(16,12,40,0.38)';
+/** Road half width as drawn. The rules use the slimmer Layout.roadHalf. */
+const ROAD_HALF = 14;
+/** Largest enlargement stored in the canvas; beyond it the browser scales the rest. */
+const MAX_PIXEL = 4;
+/** Enemies walk up the ramp over this last stretch of road. */
+const RAMP = 34;
+const HEADINGS = 24;
+
+/** Art never changes between layouts, so it is built once per page, not per scene. */
+type Art = { anims: Map<string, Anim>; castles: Map<number, Anim>; scenery: Scenery; life: LifeArt; sails: Img[]; arrow: Img[]; ice: Img[] };
+let sharedArt: Art | null = null;
+function loadArt(): Art {
+  return (sharedArt ??= {
+    anims: new Map(SPRITES.map((s) => [s.id, buildAnim(s.draw, s.frames, s.frameMs, s.anchorY)])),
+    castles: new Map(),
+    scenery: buildScenery(),
+    life: buildLifeArt(),
+    sails: Array.from({ length: SAIL_FRAMES }, (_, f) => toImage(sails(f))),
+    arrow: rotations(arrow(), HEADINGS),
+    ice: rotations(iceShard(), HEADINGS),
+  });
+}
 
 export class KingdomScene {
   private ctx: CanvasRenderingContext2D;
   private low = document.createElement('canvas');
   private c = this.low.getContext('2d')!;
-  /** view size in logical pixels */
-  private W = 0;
-  private H = 0;
-  private scale = 1;
-  private dpr = 1;
-  /** world origin inside the view */
-  private ox = 0;
-  private oy = 0;
+  private cam: Camera = { orientation: 'tall', scale: 1, W: 1, H: 1, ox: 0, oy: 0 };
+  /** CSS size the current layout was built for */
+  private cssW = 0;
+  private cssH = 0;
   private raf = 0;
+  private resizeTimer = 0;
   private last = 0;
 
-  private anims = new Map<string, Anim>();
-  private castleAnims: Anim[] = [];
-  private treePool: { img: Img; w: number; kind: TreeKind; ramp: string }[] = [];
-  private rockImgs: Img[] = [];
-
+  private art = loadArt();
   private skyImg!: Img;
   private terrainImg!: Img;
   private shaftImg!: Img;
   private fogImg!: Img;
   private vignetteImg!: Img;
+  private world!: World;
+  private life!: Life;
+  private fx = new Fx();
   private groundTop = 0;
-  private props: Prop[] = [];
-  private foreground: Prop[] = [];
+  private gate: Pt = { x: 0, y: 0 };
+  private spots: Pt[] = [];
   private clouds: { x: number; y: number; v: number; img: Img }[] = [];
+  private cloudShadows: { x: number; y: number; v: number; img: Img }[] = [];
   private motes: Mote[] = [];
-  private keepFlash = 0;
+  private lightDiscs = new Map<string, Img>();
+  /** which way each unit looks; kept while it walks straight up or down the screen */
+  private facing = new WeakMap<object, boolean>();
+  /** newest effect and shot already given their sparks */
+  private seen = 0;
 
   triesLeft = 5;
   /** Player's torch: a dim light that follows the cursor. Only shows at night. */
   torch = false;
+  /** Called after the view changes, so the UI can move what it pins to the map. */
+  onLayout: (() => void) | null = null;
   private cursor: { x: number; y: number } | null = null;
   /** Un-darkened copy of the scene under the torch, captured before the night tint. */
   private torchBuf = document.createElement('canvas');
   private torchCtx = this.torchBuf.getContext('2d')!;
-  /** CSS px reserved for the HUD at the top and the action bar at the bottom */
-  insetTop = 64;
-  insetBottom = 86;
 
   constructor(private canvas: HTMLCanvasElement, private game: Game, public mood: Mood = 'day') {
-    this.ctx = canvas.getContext('2d')!;
-    for (const s of SPRITES) this.anims.set(s.id, buildAnim(s.draw, s.frames, s.frameMs, s.anchorY));
-    this.castleAnims = [0, 1, 2, 3, 4, 5].map((n) => buildAnim((f) => castle(n, f), 2, 450, 124));
-    const ramps: [string, Ramp][] = [['green', C.leafGreen], ['teal', C.leafTeal], ['purple', C.leafPurple], ['autumn', C.leafAutumn]];
-    let k = 0;
-    for (const [name, ramp] of ramps) {
-      for (const kind of ['oak', 'oak', 'tall', 'pine', 'bush', 'bush'] as TreeKind[]) {
-        if (kind === 'pine' && name === 'purple') continue;
-        const size = kind === 'bush' ? 0.8 + (k % 3) * 0.2 : 0.9 + (k % 3) * 0.15;
-        const pc = tree(kind, ramp, 100 + k++, size);
-        this.treePool.push({ img: toImage(pc), w: pc.w, kind, ramp: name });
-      }
-    }
-    this.rockImgs = [rock(1), rock(2, 1.3), rock(3, 0.8)].map(toImage);
+    this.ctx = canvas.getContext('2d', { alpha: false })!;
   }
 
   start(): void {
-    this.resize();
-    window.addEventListener('resize', this.resize);
+    this.relayout();
+    window.addEventListener('resize', this.onResize);
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.tick);
   }
 
   stop(): void {
     cancelAnimationFrame(this.raf);
-    window.removeEventListener('resize', this.resize);
+    clearTimeout(this.resizeTimer);
+    window.removeEventListener('resize', this.onResize);
+    this.release();
+    release(this.low);
+    release(this.torchBuf);
+    for (const d of this.lightDiscs.values()) release(d);
+    this.lightDiscs.clear();
   }
 
   /** Which defender spot (if any) is under this client (CSS) point. */
   pick(clientX: number, clientY: number): number | null {
-    const x = (clientX * this.dpr) / this.scale - this.ox;
-    const y = (clientY * this.dpr) / this.scale - this.oy;
-    let best: number | null = null, bestD = 24;
-    this.game.layout.spots.forEach((s, i) => {
+    const x = clientX / this.cam.scale, y = clientY / this.cam.scale;
+    let best: number | null = null, bestD = 25;
+    this.spots.forEach((s, i) => {
       // the character stands above its spot, so accept taps on the body too
-      const d = Math.min(Math.hypot(x - s.x, (y - s.y) * 1.6), Math.hypot(x - s.x, (y - (s.y - 22)) * 1.2));
+      const d = Math.min(Math.hypot(x - s.x, (y - s.y) * 1.6), Math.hypot(x - s.x, (y - (s.y - 26)) * 0.95));
       if (d < bestD) { bestD = d; best = i; }
     });
     return best;
@@ -107,240 +126,260 @@ export class KingdomScene {
 
   /** Track the pointer (client CSS px) for the torch light; null when it leaves the page. */
   setCursor(clientX: number | null, clientY = 0): void {
-    this.cursor = clientX === null ? null : { x: (clientX * this.dpr) / this.scale, y: (clientY * this.dpr) / this.scale };
+    this.cursor = clientX === null ? null : { x: clientX / this.cam.scale, y: clientY / this.cam.scale };
   }
 
-  /** Where a spot is on screen, in CSS px (for placing the build menu). */
-  spotToClient(i: number): { x: number; y: number } {
-    const s = this.game.layout.spots[i];
-    return { x: ((s.x + this.ox) * this.scale) / this.dpr, y: ((s.y + this.oy) * this.scale) / this.dpr };
+  /** Where a spot is on screen in CSS px, and how tall a character on it is (for placing the build menu). */
+  spotToClient(i: number): { x: number; y: number; bodyH: number } {
+    const s = this.spots[i], k = this.cam.scale;
+    return { x: s.x * k, y: s.y * k, bodyH: 58 * k };
   }
 
-  private resize = (): void => {
-    const dpr = (this.dpr = window.devicePixelRatio || 1);
-    const devW = Math.round(window.innerWidth * dpr);
-    const devH = Math.round(window.innerHeight * dpr);
-    const usableH = devH - (this.insetTop + this.insetBottom) * dpr * 0.6;
-    this.scale = Math.max(1, Math.floor(Math.min(devW / WORLD_W, usableH / WORLD_H)));
-    this.W = Math.ceil(devW / this.scale);
-    this.H = Math.ceil(devH / this.scale);
-    this.canvas.width = this.W * this.scale;
-    this.canvas.height = this.H * this.scale;
-    this.canvas.style.width = `${(this.W * this.scale) / dpr}px`;
-    this.canvas.style.height = `${(this.H * this.scale) / dpr}px`;
-    this.low.width = this.W;
-    this.low.height = this.H;
-    const bottomPad = Math.ceil((this.insetBottom * dpr) / this.scale);
-    this.ox = Math.round((this.W - WORLD_W) / 2);
-    this.oy = Math.max(0, this.H - bottomPad - WORLD_H);
-    this.layout();
+  /**
+   * Repainting the world is expensive, so resizing waits for the size to settle, and a
+   * phone's address bar sliding in and out (same width, a bit less height) is ignored.
+   */
+  private onResize = (): void => {
+    const w = window.innerWidth, h = window.innerHeight;
+    if (w === this.cssW && h <= this.cssH && h > this.cssH * 0.82 && window.matchMedia('(pointer: coarse)').matches) return;
+    clearTimeout(this.resizeTimer);
+    this.resizeTimer = window.setTimeout(() => {
+      if (window.innerWidth !== this.cssW || window.innerHeight !== this.cssH) this.relayout();
+    }, 180);
   };
 
-  // ------------------------------------------------------------------ static layers
+  /** Give layer memory back at once; Safari keeps dropped canvases alive for a long time. */
+  private release(): void {
+    for (const img of [this.skyImg, this.terrainImg, this.shaftImg, this.fogImg, this.vignetteImg]) release(img);
+    for (const cl of [...this.clouds, ...this.cloudShadows]) release(cl.img);
+    this.clouds = []; this.cloudShadows = [];
+  }
 
-  private layout(): void {
-    const { W, H, ox, oy } = this;
+  // ------------------------------------------------------------------ layout
+
+  private at(p: Pt): Pt {
+    const v = toView(this.cam.orientation, p);
+    return { x: v.x + this.cam.ox, y: v.y + this.cam.oy };
+  }
+
+  private relayout(): void {
+    this.release();
+    this.fx.clear();
+    this.cssW = window.innerWidth;
+    this.cssH = window.innerHeight;
     const L = this.game.layout;
-    const r = rng(L.seed);
-    this.groundTop = oy + L.groundTop;
+    this.cam = fitCamera(L, this.cssW, this.cssH);
+    const { W, H, scale } = this.cam;
+    const pixel = Math.min(MAX_PIXEL, Math.max(1, Math.ceil(scale * (window.devicePixelRatio || 1) - 0.05)));
+    this.canvas.width = W * pixel;
+    this.canvas.height = H * pixel;
+    this.canvas.style.width = `${W * scale}px`;
+    this.canvas.style.height = `${H * scale}px`;
+    this.low.width = W;
+    this.low.height = H;
 
-    // road in view coords, continued straight down to the bottom of the page
-    const road: Pt[] = L.road.map((p) => ({ x: p.x + ox, y: p.y + oy })).filter((p) => p.y < H + 40);
-    const last = road[road.length - 1];
-    for (let y = last.y; y < H + 40; y++) road.push({ x: last.x, y });
-    const dist = roadDistance(W, H, road, 70);
-    const distAt = (x: number, y: number) => (x < 0 || y < 0 || x >= W || y >= H ? 1e6 : dist[Math.floor(y) * W + Math.floor(x)]);
-    const spots = L.spots.map((p) => ({ x: p.x + ox, y: p.y + oy }));
-    const gate = { x: L.gate.x + ox, y: L.gate.y + oy };
-    const inCastle = (x: number, y: number, pad = 0) => x > gate.x - 90 - pad && x < gate.x + 90 + pad && y < gate.y + 14 + pad;
-    const worldBottom = oy + WORLD_H;
+    this.gate = this.at(L.gate);
+    this.spots = L.spots.map((p) => this.at(p));
+    const road = L.road.map((p) => this.at(p)).filter((p) => p.x > -60 && p.x < W + 60 && p.y > -60 && p.y < H + 60);
+    this.groundTop = Math.round(Math.max(24, Math.min(
+      this.gate.y - 74, ...this.spots.map((p) => p.y - 20), ...road.map((p) => p.y - 26),
+    )));
+    const groundTop = this.groundTop;
+    const dist = roadDistance(W, H, road, 60);
+    const distAt = (x: number, y: number) => dist[Math.max(0, Math.min(H - 1, Math.floor(y))) * W + Math.max(0, Math.min(W - 1, Math.floor(x)))];
+    const hudW = 112 / scale, hudH = 66 / scale;
+    const wide = this.cam.orientation === 'wide';
+    const barW = (wide ? 250 : 300) / scale, barH = 76 / scale;
+    const avoid: Rect[] = [
+      { x: 0, y: 0, w: hudW, h: hudH }, { x: W - hudW, y: 0, w: hudW, h: hudH },
+      { x: wide ? W - barW : (W - barW) / 2, y: H - barH, w: barW, h: barH },
+    ];
+    this.world = plantWorld({ seed: L.seed, W, H, groundTop, gate: this.gate, spots: this.spots, road, roadHalf: ROAD_HALF, distAt, avoid }, this.art.scenery);
+    const { ponds, meadows, shadows } = this.world;
+    this.life = new Life(this.art.life, this.world, W, H, groundTop, this.mood, L.seed, (x, y) => distAt(x, y) > ROAD_HALF + 8 && pondAt(ponds, x, y, 0) > 1.4);
 
-    // forest: denser away from the road, in regional colour patches
-    const biome = makeNoise(L.seed + 3);
-    this.props = [];
-    this.foreground = [];
-    const shadows: { x: number; y: number; rx: number; ry: number }[] = [];
-    const cell = 20;
-    for (let gy = this.groundTop - 10; gy < H + 40; gy += cell * 0.8) {
-      for (let gx = -10; gx < W + 20; gx += cell) {
-        const x = gx + (r() - 0.5) * cell, y = gy + (r() - 0.5) * cell * 0.8;
-        const d = distAt(Math.max(0, Math.min(W - 1, x)), Math.max(0, Math.min(H - 1, y)));
-        if (inCastle(x, y, 18) && y > this.groundTop - 10) continue;
-        if (d < L.roadHalf + 16) continue;
-        // keep canopies (which rise above the trunk) from hiding the road or a defender
-        const canopyHitsRoad = [14, 28, 42].some((k) => distAt(Math.max(0, Math.min(W - 1, x)), Math.max(0, Math.min(H - 1, y - k))) < L.roadHalf + 22);
-        if (canopyHitsRoad && y < worldBottom) continue;
-        if (spots.some((q) => Math.abs(q.x - x) < 30 && y - q.y > -14 && y - q.y < 62)) continue;
-        const open = Math.min(1, (d - L.roadHalf) / 90);
-        const chance = y < this.groundTop + 10 ? 0.95 : 0.08 + open * 0.8;
-        if (r() > chance) continue;
-        const bv = fbm(biome, x / 140, y / 140, 2);
-        const ramp = bv < 0.4 ? 'teal' : bv < 0.55 ? 'green' : bv < 0.64 ? 'autumn' : bv < 0.7 ? 'green' : 'purple';
-        const wantBush = d < L.roadHalf + 40 && r() < 0.6;
-        const pool = this.treePool.filter((t) => t.ramp === ramp && (wantBush ? t.kind === 'bush' : t.kind !== 'bush'));
-        const pick = pool[Math.floor(r() * pool.length)] ?? this.treePool[0];
-        const prop = { x, y, img: pick.img };
-        if (y > worldBottom + 4) this.foreground.push(prop); else this.props.push(prop);
-        shadows.push({ x: x + 4, y: y + 1, rx: pick.w * 0.42, ry: pick.w * 0.16 });
-      }
-    }
-    for (let k = 0; k < Math.round((W * H) / 30000); k++) {
-      const x = r() * W, y = this.groundTop + 20 + r() * (H - this.groundTop);
-      if (distAt(x, y) < L.roadHalf + 6 || inCastle(x, y, 10) || spots.some((q) => Math.hypot(q.x - x, q.y - y) < 20)) continue;
-      this.props.push({ x, y, img: this.rockImgs[k % this.rockImgs.length] });
-    }
-    shadows.push({ x: gate.x, y: gate.y - 2, rx: 84, ry: 10 });
-
-    const tImg = paintTerrain({ W, H, seed: L.seed, groundTop: this.groundTop, road, roadHalf: L.roadHalf, spots, shadows }, dist);
-    this.terrainImg = canvasFrom(tImg);
-    this.skyImg = this.paintSky();
+    const ground = [...shadows, { x: this.gate.x + 8, y: this.gate.y - 14, rx: 112, ry: 12 }];
+    this.terrainImg = canvasFrom(paintTerrain({ W, H, seed: L.seed, groundTop, road, roadHalf: ROAD_HALF, spots: this.spots, gate: this.gate, ponds, meadows, shadows: ground }, dist));
+    this.skyImg = paintSky(W, groundTop + 6, this.mood, L.seed);
     this.shaftImg = this.paintShafts();
     this.fogImg = this.paintFog();
     this.vignetteImg = this.paintVignette();
-    this.clouds = Array.from({ length: Math.ceil(W / 90) + 2 }, () => ({
-      x: r() * W, y: 4 + r() * this.groundTop * 0.7, v: 1 + r() * 2.5, img: this.paintCloud(r),
+    const r = rng(L.seed + 1);
+    const n = Math.ceil(W / 110) + 1;
+    this.clouds = Array.from({ length: n }, (_, k) => {
+      const img = paintCloud(r, this.mood);
+      return { x: ((k + r() * 0.6) / n) * (W + 60) - 40, y: Math.round(groundTop * (0.05 + r() * 0.75) - img.height * 0.45), v: 1.2 + r() * 2, img };
+    }).sort((a, b) => a.y - b.y);
+    if (this.mood !== 'night') this.cloudShadows = Array.from({ length: Math.ceil(W / 260) + 1 }, () => ({ x: r() * W, y: groundTop + r() * (H - groundTop - 40), v: 7 + r() * 4, img: paintCloudShadow(r) }));
+    this.motes = Array.from({ length: Math.min(60, Math.round((W * H) / 7000)) }, () => ({
+      x: r() * W, y: groundTop + r() * (H - groundTop), vx: (r() - 0.5) * 4, vy: -1 - r() * 3, phase: r() * 6.28,
     }));
-    this.motes = Array.from({ length: Math.round((W * H) / 9000) }, () => ({
-      x: r() * W, y: this.groundTop + r() * (H - this.groundTop), vx: (r() - 0.5) * 4, vy: -1 - r() * 3, phase: r() * 6.28,
-    }));
-  }
-
-  private paintSky(): Img {
-    const { W } = this;
-    const h = this.groundTop + 10;
-    const pc = new LitCanvas(W, h);
-    const sky = SKY[this.mood];
-    const noise = makeNoise(this.game.layout.seed + 99);
-    for (let y = 0; y < h; y++) for (let x = 0; x < W; x++) {
-      const t = y / h + (fbm(noise, x / 70, y / 18, 3) - 0.5) * 0.16;
-      const v = t * (sky.length - 1) + ((((x & 3) + ((y & 3) << 2)) * 7) % 16 / 16 - 0.5) * 0.8;
-      pc.set(x, y, sky[Math.max(0, Math.min(sky.length - 1, Math.round(v)))]);
-    }
-    const bx = Math.round(W * 0.8), by = Math.round(h * 0.32);
-    if (this.mood === 'night') {
-      pc.ellipse(bx, by, 9, 9, '#e8f0ff');
-      pc.ellipse(bx + 2, by - 1, 2, 2, '#c8d4ec');
-      pc.ellipse(bx - 3, by + 3, 1.5, 1.5, '#c8d4ec');
-      const r = rng(this.game.layout.seed + 4);
-      for (let k = 0; k < W / 3; k++) pc.set(Math.floor(r() * W), Math.floor(r() * h * 0.8), r() < 0.2 ? '#ffffff' : '#8fa0c8');
-    } else {
-      pc.ellipse(bx, by, 8, 8, this.mood === 'dusk' ? '#fff0a0' : '#fffbe0');
-    }
-    const ridge = (base: number, amp: number, seed: number, col: string, freq: number) => {
-      const nz = makeNoise(seed);
-      for (let x = 0; x < W; x++) {
-        const top = Math.round(base - fbm(nz, x / freq, 0.5, 3) * amp);
-        for (let y = top; y < h; y++) pc.set(x, y, col);
-      }
-    };
-    const s = this.game.layout.seed;
-    const far = this.mood === 'night' ? ['#1c2848', '#16203a', '#101830'] : this.mood === 'dusk' ? ['#8a6a8a', '#6a5078', '#4a3a60'] : ['#9ab8d0', '#7a9cb8', '#5a7e98'];
-    ridge(h - 18, 40, s + 5, far[0], 60);
-    ridge(h - 8, 22, s + 6, far[1], 25);
-    ridge(h - 2, 10, s + 7, far[2], 8);
-    return toImage(pc);
-  }
-
-  private paintCloud(r: () => number): Img {
-    const w = 40 + Math.floor(r() * 50), h = 10 + Math.floor(r() * 6);
-    const pc = new LitCanvas(w, h);
-    const tones = this.mood === 'night' ? ['#2a3a5a', '#22304c'] : this.mood === 'dusk' ? ['#ffd0a0', '#e8907a'] : ['#ffffff', '#dce8f2'];
-    const nz = makeNoise(Math.floor(r() * 1000));
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const nx = (x - w / 2) / (w / 2), ny = (y - h * 0.6) / (h * 0.6);
-      if (nx * nx + ny * ny * 1.5 > 0.7 + nz(x / 6, y / 4) * 0.5) continue;
-      pc.set(x, y, y > h * 0.6 ? tones[1] : tones[0]);
-    }
-    return toImage(pc);
+    this.onLayout?.();
   }
 
   private paintShafts(): Img {
-    const { W, H } = this;
+    const { W, H } = this.cam;
     const cv = document.createElement('canvas');
     cv.width = W; cv.height = H;
+    if (this.mood === 'night') return cv;
     const g = cv.getContext('2d')!;
     const r = rng(this.game.layout.seed + 8);
     const col = this.mood === 'dusk' ? '255,170,90' : '255,240,190';
-    for (let k = 0; k < 5; k++) {
-      const x = W * (0.1 + r() * 0.9), w = 14 + r() * 30, slant = H * 0.55;
+    for (let k = 0; k < 4; k++) {
+      const x = W * (0.2 + r() * 0.9), w = 16 + r() * 30, slant = H * 0.55;
       const grad = g.createLinearGradient(0, 0, 0, H);
-      grad.addColorStop(0, `rgba(${col},0.22)`);
+      grad.addColorStop(0, `rgba(${col},0.13)`);
       grad.addColorStop(1, `rgba(${col},0)`);
       g.fillStyle = grad;
       g.beginPath();
       g.moveTo(x, 0); g.lineTo(x + w, 0); g.lineTo(x + w - slant, H); g.lineTo(x - slant, H);
       g.fill();
     }
-    const id = g.getImageData(0, 0, W, H);
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const o = (y * W + x) * 4 + 3;
-      const a = id.data[o] / 255;
-      const th = (((x & 3) + ((y & 3) << 2)) * 7 % 16) / 16;
-      id.data[o] = a * 6 > th ? Math.round(Math.ceil(a * 6) / 6 * 255 * 0.5) : 0;
-    }
-    g.putImageData(id, 0, 0);
     return cv;
   }
 
+  /** Low mist along the horizon; twice the view wide so it can scroll forever. */
   private paintFog(): Img {
-    const { W, H } = this;
-    const cv = document.createElement('canvas');
-    cv.width = W * 2; cv.height = H;
+    const { W } = this.cam;
+    const h = 56, cv = document.createElement('canvas');
+    cv.width = W * 2; cv.height = h;
     const g = cv.getContext('2d')!;
-    const id = g.createImageData(W * 2, H);
-    const nz = makeNoise(this.game.layout.seed + 12);
-    const col = this.mood === 'night' ? [80, 110, 150] : this.mood === 'dusk' ? [240, 190, 170] : [220, 236, 240];
-    for (let y = 0; y < H; y++) for (let x = 0; x < W * 2; x++) {
-      const u = x / (W * 2);
-      const v = fbm(nz, x / 50, y / 22, 3) * (1 - u) + fbm(nz, (x - W * 2) / 50, y / 22, 3) * u;
-      const band = Math.max(0, 1 - Math.abs(y - (this.groundTop + 6)) / 28) * 0.8 + Math.max(0, (y - H * 0.8) / (H * 0.2)) * 0.5;
-      const a = Math.max(0, v - 0.48) * 2.4 * band;
-      const th = (((x & 3) + ((y & 3) << 2)) * 7 % 16) / 16;
-      const o = (y * W * 2 + x) * 4;
-      id.data[o] = col[0]; id.data[o + 1] = col[1]; id.data[o + 2] = col[2];
-      id.data[o + 3] = a * 4 > th ? Math.round(Math.min(1, Math.ceil(a * 4) / 4) * 110) : 0;
+    const r = rng(this.game.layout.seed + 12);
+    const col = this.mood === 'night' ? '90,120,165' : this.mood === 'dusk' ? '240,190,170' : '222,236,240';
+    for (let k = 0; k < W / 9; k++) {
+      const x = r() * W * 2, y = h / 2 + (r() - 0.5) * 16, rx = 30 + r() * 50;
+      for (const wrap of [0, -W * 2, W * 2]) {
+        const grad = g.createRadialGradient(x + wrap, 0, 0, x + wrap, 0, rx);
+        grad.addColorStop(0, `rgba(${col},0.12)`);
+        grad.addColorStop(1, `rgba(${col},0)`);
+        g.setTransform(1, 0, 0, 0.26, 0, y);
+        g.fillStyle = grad;
+        g.fillRect(x + wrap - rx, -rx, rx * 2, rx * 2);
+      }
     }
-    g.putImageData(id, 0, 0);
     return cv;
   }
 
   private paintVignette(): Img {
-    const { W, H } = this;
+    const { W, H } = this.cam;
     const cv = document.createElement('canvas');
     cv.width = W; cv.height = H;
     const g = cv.getContext('2d')!;
-    const grad = g.createRadialGradient(W / 2, H * 0.5, Math.min(W, H) * 0.38, W / 2, H * 0.5, Math.max(W, H) * 0.8);
+    const grad = g.createRadialGradient(W / 2, H * 0.5, Math.min(W, H) * 0.45, W / 2, H * 0.5, Math.hypot(W, H) * 0.6);
     grad.addColorStop(0, 'rgba(10,8,28,0)');
-    grad.addColorStop(1, this.mood === 'night' ? 'rgba(4,4,16,0.7)' : 'rgba(16,12,36,0.45)');
+    grad.addColorStop(1, this.mood === 'night' ? 'rgba(4,4,16,0.6)' : 'rgba(16,12,36,0.34)');
     g.fillStyle = grad;
     g.fillRect(0, 0, W, H);
     return cv;
   }
 
+  private castleAnim(tries: number): Anim {
+    let a = this.art.castles.get(tries);
+    if (!a) this.art.castles.set(tries, (a = buildAnim((f) => castle(tries, f), CASTLE.frames, 170, CASTLE.anchorY)));
+    return a;
+  }
+
   // ------------------------------------------------------------------ frame
 
   private tick = (now: number): void => {
-    const dt = Math.min(100, now - this.last);
-    this.last = now;
-    this.game.update(dt);
-    this.ambient(now, dt);
-    this.draw(now);
     this.raf = requestAnimationFrame(this.tick);
+    const dt = now - this.last;
+    if (dt < 12) return; // 120 Hz screens gain nothing from twice the work
+    this.last = now;
+    const step = Math.min(100, dt);
+    this.game.update(step);
+    this.ambient(now, step);
+    this.sparks();
+    this.fx.update(step);
+    this.draw(now);
   };
 
   private ambient(t: number, dt: number): void {
-    for (const cl of this.clouds) { cl.x += (cl.v * dt) / 1000; if (cl.x > this.W + 10) cl.x = -cl.img.width - 10; }
+    const { W, H } = this.cam;
+    for (const cl of this.clouds) { cl.x += (cl.v * dt) / 1000; if (cl.x > W + 10) cl.x = -cl.img.width - 10; }
+    for (const cl of this.cloudShadows) { cl.x += (cl.v * dt) / 1000; if (cl.x > W + 10) cl.x = -cl.img.width - 10; }
     for (const m of this.motes) {
       m.x += ((m.vx + Math.sin(t / 900 + m.phase) * 3) * dt) / 1000;
       m.y += (m.vy * dt) / 1000;
-      if (m.y < this.groundTop) { m.y = this.H; m.x = Math.random() * this.W; }
+      if (m.y < this.groundTop) { m.y = H; m.x = Math.random() * W; }
+    }
+    this.life.update(dt, this.fx);
+  }
+
+  /** On-screen position of a shot. It leaves from the hand or bow, not the middle of the body. */
+  private shotAt(s: Shot): Pt & { heading: number } {
+    const p = this.at(s), to = this.at({ x: s.tx, y: s.ty });
+    const left = Math.min(1, Math.hypot(s.tx - s.x, s.ty - s.y, s.tz - s.z) / (s.d0 || 1));
+    const reach = s.kind === 'fireball' ? 46 : 16;
+    const side = to.x < p.x ? -1 : 1;
+    const x = p.x + side * reach * left, y = p.y - s.z;
+    return { x, y, heading: Math.atan2(to.y - s.tz - y, to.x - x) };
+  }
+
+  /** Turn new game events and flying shots into particles. */
+  private sparks(): void {
+    const { game: g, fx } = this;
+    let top = this.seen;
+    for (const e of g.effects) if (e.id > this.seen) { this.spark(e); top = Math.max(top, e.id); }
+    for (const s of g.shots) {
+      const p = this.shotAt(s);
+      const fresh = s.id > this.seen;
+      if (fresh) top = Math.max(top, s.id);
+      if (s.kind === 'magicBolt') {
+        if (fresh) fx.burst(p.x, p.y, 10, 34, 320, ['#ffe8ff', '#f0a8ff', '#8a48d0'], { lit: true, size: 2 });
+        fx.add(p.x + (Math.random() - 0.5) * 4, p.y + (Math.random() - 0.5) * 4, 0, 0, 360, ['#f0a8ff', '#c070f0', '#5a2ea0'], { lit: true, size: 2 });
+      } else if (s.kind === 'iceShard') {
+        if (fresh) fx.burst(p.x, p.y, 8, 30, 320, ['#ffffff', '#9ce4f8', '#60bce8'], { lit: true });
+        fx.add(p.x, p.y, (Math.random() - 0.5) * 8, 6 + Math.random() * 8, 420, ['#ffffff', '#9ce4f8', '#3a88c8'], { lit: true });
+      } else if (s.kind === 'fireball') {
+        for (let k = 0; k < 2; k++) fx.add(p.x + (Math.random() - 0.5) * 6, p.y + (Math.random() - 0.5) * 6, 0, -14, 520, ['#fff080', '#ffc040', '#ff8030', '#a02428', '#4a4050'], { lit: true, size: 3 });
+      } else fx.add(p.x - Math.cos(p.heading) * 7, p.y - Math.sin(p.heading) * 7, 0, 0, 150, ['#f4ecd8', '#c8c0b0'], { fade: true });
+    }
+    this.seen = top;
+    // walkers kick up dust, chilled ones shed snow
+    if (g.phase === 'wave') for (const e of g.enemies) {
+      if (e.flying) { if (Math.random() < 0.12) { const p = this.at(e); fx.add(p.x + (Math.random() - 0.5) * 40, p.y - FLY_Z, 0, 16, 800, ['#ffc040', '#e04828', '#a02428'], { lit: true }); } continue; }
+      const heavy = e.type === 'cyclops' ? 0.22 : e.type === 'orc' ? 0.1 : 0.06;
+      if (Math.random() < heavy) { const p = this.at(e); fx.add(p.x + (Math.random() - 0.5) * 12, p.y, (Math.random() - 0.5) * 8, -7, 480, ['#d8c8a4', '#b8a484'], { size: 2, fade: true }); }
+      if (g.time < e.slowUntil && Math.random() < 0.15) { const p = this.at(e); fx.add(p.x + (Math.random() - 0.5) * 16, p.y - Math.random() * 26, 0, 12, 500, ['#ffffff', '#9ce4f8']); }
     }
   }
 
+  private spark(e: Effect): void {
+    const { fx } = this, p = this.at(e), y = p.y - e.z;
+    if (e.kind === 'hit') {
+      if (e.color === '#f0a8ff') { fx.burst(p.x, y, 22, 62, 460, ['#ffffff', '#f0a8ff', '#c070f0', '#5a2ea0'], { lit: true, size: 2 }); }
+      else if (e.color === '#9ce4f8') fx.burst(p.x, y, 12, 46, 420, ['#ffffff', '#9ce4f8', '#60bce8'], { lit: true, g: 90 });
+      else if (e.color === '#ff8030') { fx.burst(p.x, y, 26, 64, 620, ['#ffffe0', '#ffc040', '#ff8030', '#a02428', '#403848'], { lit: true, size: 3, up: 12 }); fx.shake(1.5, 160); }
+      else fx.burst(p.x, y, 6, 44, 240, ['#ffffff', '#ffe8b0', '#d8b47c'], { g: 120 });
+    } else if (e.kind === 'death') {
+      const big = e.enemy === 'dragon' ? 4 : e.enemy === 'cyclops' ? 2 : 1;
+      fx.burst(p.x, y - 10, 14 * big, 30 + big * 10, 620, ['#f0ecf4', '#c8c4d4', '#a09cb4'], { size: 3, fade: true, up: 10 });
+      if (big > 1) fx.shake(big, 120 * big);
+      if (e.enemy === 'dragon') fx.burst(p.x, y, 70, 110, 1000, ['#ffffe0', '#ffc040', '#ff8030', '#a02428'], { lit: true, size: 3, g: 60 });
+    } else if (e.kind === 'coin') {
+      fx.label(p.x, y - 6, `+${e.value ?? 0}`, '#ffe070');
+      fx.burst(p.x, y, 5, 40, 520, ['#fff8c0', '#ffe070', '#c07c2c'], { g: 160, up: 46, lit: true, size: 2 });
+    } else if (e.kind === 'smash') {
+      fx.burst(p.x, y, 26, 70, 520, ['#ecd6a4', '#ac8c66', '#856a50'], { size: 3, flat: 0.45, up: 14, g: 60 });
+      fx.shake(2.5, 220);
+    } else {
+      fx.burst(p.x, p.y - CASTLE.climb - 10, 24, 60, 700, ['#ffc040', '#ff8030', '#a02428', '#6c635e'], { lit: true, size: 2, up: 26, g: 90 });
+      fx.shake(3, 280);
+    }
+  }
+
+  private faceLeft(o: Enemy | Defender): boolean {
+    const dx = viewDx(this.cam.orientation, o.dx, o.dy);
+    const was = this.facing.get(o);
+    if (was !== undefined && Math.abs(dx) < Math.hypot(o.dx, o.dy) * 0.18) return was;
+    this.facing.set(o, dx < 0);
+    return dx < 0;
+  }
+
   private draw(t: number): void {
-    const c = this.c;
-    const g = this.game;
-    const { ox, oy } = this;
+    const { c, game: g, world } = this;
+    const { W, H } = this.cam;
     const glows: GlowQueue = [];
     const lights: LightQueue = [];
     c.imageSmoothingEnabled = false;
@@ -348,147 +387,194 @@ export class KingdomScene {
     c.globalAlpha = 1;
 
     c.drawImage(this.skyImg, 0, 0);
-    for (const cl of this.clouds) c.drawImage(cl.img, Math.round(cl.x), Math.round(cl.y));
+    for (const cl of this.clouds) c.drawImage(cl.img, Math.round(cl.x), cl.y);
+    // the ground hides the lower part of clouds that hang behind the hills
     c.drawImage(this.terrainImg, 0, 0);
+    this.life.drawGround(c, t);
+    this.drawSpots(t);
 
-    // defender spots: empty ones pulse gently to invite a tap
-    const canBuild = g.phase === 'build' || g.phase === 'wave';
-    g.layout.spots.forEach((s, i) => {
-      if (g.defenderAt(i) || !canBuild) return;
-      const x = s.x + ox, y = s.y + oy;
-      const pulse = 0.35 + 0.25 * Math.sin(t / 380 + i);
-      const sel = g.selectedSpot === i;
-      dottedRing(c, x, y, 10, 5, sel ? 'rgba(255,240,160,0.95)' : `rgba(255,248,220,${pulse})`, t / 120);
-      c.fillStyle = sel ? '#fff1a0' : `rgba(255,248,220,${pulse + 0.2})`;
-      c.fillRect(x - 2, y, 5, 1);
-      c.fillRect(x, y - 2, 1, 5);
-    });
-    // range of the selected defender
-    if (g.selectedSpot !== null) {
-      const d = g.defenderAt(g.selectedSpot);
-      if (d) {
-        const lv = DEFENDERS[d.type].levels[d.level];
-        dottedRing(c, d.x + ox, d.y + oy, lv.range, lv.range / 1.15, 'rgba(255,241,161,0.8)', t / 200);
-      }
-    }
-
-    // flying enemies cast shadows on the ground
-    for (const e of g.enemies) if (e.flying) pixelEllipse(c, e.x + ox, e.y + oy + 6, 30, 5, 'rgba(16,12,40,0.25)');
-
-    type Obj = { y: number; draw: () => void };
-    const objs: Obj[] = [];
-    for (const p of this.props) objs.push({ y: p.y, draw: () => c.drawImage(p.img, Math.round(p.x - p.img.width / 2), Math.round(p.y - p.img.height + 2)) });
-    const gx = g.layout.gate.x + ox, gy = g.layout.gate.y + oy;
-    const castleAnim = this.castleAnims[Math.max(0, Math.min(5, this.triesLeft))];
-    objs.push({
-      y: gy,
-      draw: () => {
-        drawAnim(c, castleAnim, t, gx, gy, false, 0, glows, lights);
-        const hit = g.effects.some((e) => e.kind === 'keep' && g.time - e.t0 < 250);
-        if (hit) { c.fillStyle = 'rgba(224,72,40,0.25)'; c.fillRect(gx - 82, gy - 124, 164, 132); }
-      },
-    });
+    const { gate } = this;
+    const stands: Stand[] = world.props.map((p) => ({ y: p.y, draw: () => this.drawProp(p, t, glows, lights) }));
+    for (const s of this.life.sheep) stands.push({ y: s.y, draw: () => this.life.drawSheep(c, s, t) });
+    stands.push({ y: gate.y - 16, draw: () => drawAnim(c, this.castleAnim(Math.max(0, Math.min(5, this.triesLeft))), t, gate.x, gate.y, false, 0, glows, lights) });
     for (const d of g.defenders) {
-      const attacking = g.time < d.attackUntil;
-      const a = this.anims.get(attacking ? `${d.type}_attack` : d.type)!;
-      // the attack plays from its first frame at the moment of the shot
-      const animT = attacking ? g.time - (d.attackUntil - ATTACK_MS) : t;
-      const animOffset = attacking ? 0 : d.offset;
-      const x = d.x + ox, y = d.y + oy;
-      objs.push({
-        y,
-        draw: () => {
-          pixelEllipse(c, x, y, 9, 3, SHADOW);
-          drawAnim(c, a, animT, x, y + 1, d.flip, animOffset, glows, lights);
-          // level pips
-          for (let k = 0; k < d.level; k++) { c.fillStyle = '#ffe070'; c.fillRect(x - 3 + k * 4, y + 4, 2, 2); c.fillStyle = '#8a5226'; c.fillRect(x - 3 + k * 4, y + 6, 2, 1); }
-          if (g.time < d.stunUntil) {
-            for (let k = 0; k < 3; k++) {
-              const a2 = t / 200 + (k * Math.PI * 2) / 3;
-              c.fillStyle = '#fff1a0';
-              c.fillRect(Math.round(x + Math.cos(a2) * 7), Math.round(y - a.anchorY - 3 + Math.sin(a2) * 2), 1, 1);
-            }
-          }
-        },
-      });
+      const p = this.at(d);
+      stands.push({ y: p.y, draw: () => this.drawDefender(d, p, t, glows, lights) });
     }
     for (const e of g.enemies) {
-      if (e.flying) continue;
-      const a = this.anims.get(e.type)!;
-      const x = e.x + ox, y = e.y + oy;
-      objs.push({ y, draw: () => this.drawEnemy(e, a, x, y, t, glows, lights) });
+      if (e.flying) { pixelEllipse(c, this.at(e).x, this.at(e).y, 36, 7, 'rgba(16,12,40,0.28)'); continue; }
+      const p = this.at(e);
+      stands.push({ y: p.y, draw: () => this.drawEnemy(e, p, t, glows, lights) });
     }
-    objs.sort((a, b) => a.y - b.y);
-    for (const o of objs) o.draw();
+    for (const fx of g.effects) if (fx.kind === 'death' && fx.enemy) {
+      const p = this.at(fx);
+      stands.push({ y: p.y, draw: () => this.drawCorpse(fx, p) });
+    }
+    stands.sort((a, b) => a.y - b.y);
+    for (const s of stands) s.draw();
 
-    // flyers above everything on the ground
     for (const e of g.enemies) {
       if (!e.flying) continue;
-      this.drawEnemy(e, this.anims.get('dragon')!, e.x + ox, e.y + oy - 34 + Math.sin(t / 500) * 3, t, glows, lights);
+      const p = this.at(e);
+      this.drawEnemy(e, { x: p.x, y: p.y - this.hover(t) }, t, glows, lights);
     }
-
-    for (const s of g.shots) {
-      const a = this.anims.get(s.kind)!;
-      drawAnim(c, a, t, s.x + ox, s.y + oy + a.h / 2, s.tx < s.x, 0, glows, lights);
+    for (const s of g.shots) this.drawShot(s, t, glows, lights);
+    for (const fx of g.effects) if (fx.kind === 'smash') {
+      const k = (g.time - fx.t0) / 600, p = this.at(fx);
+      if (k < 1) ring(c, p.x, p.y, 8 + k * 42, 4 + k * 20, `rgba(236,214,164,${0.9 - k * 0.9})`, 0, 1);
     }
-    for (const fx of g.effects) this.drawEffect(fx, g.time);
-
-    for (const p of this.foreground) c.drawImage(p.img, Math.round(p.x - p.img.width / 2), Math.round(p.y - p.img.height + 2));
+    c.globalAlpha = this.mood === 'dusk' ? 0.12 : 0.17;
+    c.globalCompositeOperation = 'multiply';
+    for (const cl of this.cloudShadows) c.drawImage(cl.img, Math.round(cl.x), cl.y);
+    c.globalCompositeOperation = 'source-over';
+    c.globalAlpha = 1;
+    this.life.drawAir(c, t);
+    this.fx.draw(c, false);
 
     this.lighting(t, glows, lights);
+    // health bars go above every body and stay bright at night, so a crowd is readable
+    for (const e of g.enemies) {
+      const p = this.at(e);
+      this.drawHealth(e, e.flying ? { x: p.x, y: p.y - this.hover(t) } : p);
+    }
+    this.fx.draw(c, true);
+    const [sx, sy] = this.fx.offset(), k = this.canvas.width / W;
     this.ctx.imageSmoothingEnabled = false;
-    this.ctx.drawImage(this.low, 0, 0, this.W * this.scale, this.H * this.scale);
+    this.ctx.drawImage(this.low, sx * k, sy * k, W * k, H * k);
   }
 
-  private drawEnemy(e: Game['enemies'][number], a: Anim, x: number, y: number, t: number, glows: GlowQueue, lights: LightQueue): void {
-    const c = this.c;
-    const spec = ENEMIES[e.type];
-    if (!e.flying) pixelEllipse(c, x, y, e.type === 'cyclops' ? 13 : e.type === 'orc' ? 9 : 6, 2.5, SHADOW);
-    drawAnim(c, a, t, x, y + 1, e.flip, e.offset, glows, lights);
-    if (this.game.time < e.hitUntil) {
+  private drawSpots(t: number): void {
+    const { c, game: g } = this;
+    const canBuild = g.phase === 'build' || g.phase === 'wave';
+    if (canBuild) this.spots.forEach((s, i) => {
+      if (g.defenderAt(i)) return;
+      const sel = g.selectedSpot === i, pulse = 0.7 + 0.3 * Math.sin(t / 380 + i);
+      const col = sel ? 'rgba(255,240,160,1)' : `rgba(255,244,200,${pulse})`;
+      pixelEllipse(c, s.x, s.y, 11, 5, `rgba(255,232,140,${sel ? 0.45 : pulse * 0.28})`);
+      ring(c, s.x, s.y, 16, 8, col, t / 9000, 3);
+      c.fillStyle = col;
+      c.fillRect(s.x - 3, s.y - 1, 7, 2);
+      c.fillRect(s.x - 1, s.y - 3, 2, 6);
+    });
+    const d = g.selectedSpot === null ? undefined : g.defenderAt(g.selectedSpot);
+    if (d) {
+      const p = this.at(d), { range } = DEFENDERS[d.type].levels[d.level];
+      c.beginPath();
+      c.ellipse(p.x, p.y, range, range, 0, 0, Math.PI * 2);
+      c.fillStyle = 'rgba(255,241,161,0.1)';
+      c.fill();
+      ring(c, p.x, p.y, range, range, 'rgba(255,241,161,0.9)', t / 9000, 5);
+    }
+  }
+
+  private drawProp(p: Prop, t: number, glows: GlowQueue, lights: LightQueue): void {
+    // wind: gusts roll across the map from the left
+    const n = p.imgs.length;
+    const k = n > 1 ? Math.max(0, Math.min(n - 1, Math.round((Math.sin(t / 900 - p.phase * 2.2) + Math.sin(t / 2300 - p.phase)) * 0.75 + (SWAY.length - 1) / 2))) : 0;
+    const img = p.imgs[k];
+    const x = Math.round(p.x - img.width / 2), y = p.y - img.height + 2;
+    this.c.drawImage(img, x, y);
+    if (p.glow) glows.push({ img: p.glow, x, y });
+    if (p.lights) for (const l of p.lights) lights.push({ x: x + l.x, y: y + l.y, r: l.r, color: l.color });
+    if (p.kind === 'windmill') {
+      const s = this.art.sails[Math.floor(t / 95) % SAIL_FRAMES];
+      this.c.drawImage(s, x + MILL_HUB.x - 33, y + MILL_HUB.y - 33);
+    }
+  }
+
+  private drawDefender(d: Defender, p: Pt, t: number, glows: GlowQueue, lights: LightQueue): void {
+    const { c, game: g } = this;
+    const attacking = g.time < d.attackUntil;
+    const a = this.art.anims.get(attacking ? `${d.type}_attack` : d.type)!;
+    // the attack plays from its first frame at the moment of the shot
+    const animT = attacking ? g.time - (d.attackUntil - ATTACK_MS) : t;
+    if (d.level === 2) ring(c, p.x, p.y, 15, 7, `rgba(255,224,112,${0.65 + 0.3 * Math.sin(t / 300)})`, t / 2600, 4);
+    pixelEllipse(c, p.x, p.y, 11, 4, SHADOW);
+    drawAnim(c, a, animT, p.x, p.y + 1, this.faceLeft(d), attacking ? 0 : d.offset, glows, lights);
+    // a gold chevron for each upgrade
+    for (let k = 0; k < d.level; k++) {
+      const x = Math.round(p.x) - (d.level === 2 ? 6 : 2) + k * 8, y = p.y + 5;
+      c.fillStyle = '#3a2418'; c.fillRect(x - 1, y - 1, 7, 5);
+      c.fillStyle = '#ffe070'; c.fillRect(x + 2, y, 1, 1); c.fillRect(x + 1, y + 1, 3, 1); c.fillRect(x, y + 2, 5, 1);
+    }
+    if (g.time < d.stunUntil) for (let k = 0; k < 4; k++) {
+      const q = t / 220 + (k * Math.PI) / 2;
+      const x = Math.round(p.x + Math.cos(q) * 10), y = Math.round(p.y - a.anchorY - 2 + Math.sin(q) * 3);
+      c.fillStyle = '#ffd040'; c.fillRect(x - 1, y, 3, 1); c.fillRect(x, y - 1, 1, 3);
+      c.fillStyle = '#ffffe0'; c.fillRect(x, y, 1, 1);
+    }
+  }
+
+  private drawEnemy(e: Enemy, p: Pt, t: number, glows: GlowQueue, lights: LightQueue): void {
+    const { c, game: g } = this;
+    const a = this.art.anims.get(e.type)!;
+    const left = this.faceLeft(e);
+    const y = p.y - this.climb(e);
+    // fade in at the edge of the map and out through the gate
+    c.globalAlpha = e.flying ? 1 : Math.max(0, Math.min(1, e.s / 14, (g.layout.total - e.s) / 9));
+    if (!e.flying) {
+      pixelEllipse(c, p.x, y, e.type === 'cyclops' ? 19 : e.type === 'orc' ? 12 : 9, e.type === 'cyclops' ? 5 : 3.5, SHADOW);
+      if (g.time < e.slowUntil) pixelEllipse(c, p.x, y, 11, 4, 'rgba(156,228,248,0.6)');
+    }
+    drawAnim(c, a, t, p.x, y + 1, left, e.offset, glows, lights);
+    if (g.time < e.hitUntil) {
       c.globalCompositeOperation = 'lighter';
-      c.globalAlpha = 0.35;
-      drawAnim(c, a, t, x, y + 1, e.flip, e.offset);
-      c.globalAlpha = 1;
+      c.globalAlpha *= 0.45;
+      drawAnim(c, a, t, p.x, y + 1, left, e.offset);
       c.globalCompositeOperation = 'source-over';
     }
-    if (this.game.time < e.slowUntil) { c.fillStyle = 'rgba(156,228,248,0.9)'; c.fillRect(Math.round(x) - 5, Math.round(y), 11, 1); }
-    if (e.hp < e.maxHp) {
-      const w = e.type === 'dragon' ? 40 : 14, top = Math.round(y - a.anchorY - 5);
-      c.fillStyle = '#141028'; c.fillRect(Math.round(x - w / 2) - 1, top, w + 2, 3);
-      c.fillStyle = spec.flying ? '#f0b040' : '#e04828';
-      c.fillRect(Math.round(x - w / 2), top + 1, Math.max(1, Math.round((w * e.hp) / e.maxHp)), 1);
-    }
+    c.globalAlpha = 1;
   }
 
-  private drawEffect(fx: Game['effects'][number], now: number): void {
-    const c = this.c;
-    const k = (now - fx.t0) / 600;
-    const x = fx.x + this.ox, y = fx.y + this.oy;
-    c.fillStyle = fx.color;
-    if (fx.kind === 'hit') {
-      const r = Math.round(1 + k * 8);
-      if (k > 0.5) return;
-      for (const [dx, dy] of [[-r, 0], [r, 0], [0, -r], [0, r], [-r + 1, -r + 1], [r - 1, r - 1], [r - 1, -r + 1], [-r + 1, r - 1]]) c.fillRect(Math.round(x + dx), Math.round(y + dy), 1, 1);
-    } else if (fx.kind === 'death') {
-      // puff of smoke
-      for (let i = 0; i < 10; i++) {
-        const a = i * 0.63, rr = 3 + k * 12;
-        c.globalAlpha = Math.max(0, 1 - k);
-        c.fillStyle = i % 2 ? '#e8e4f0' : '#a09cb4';
-        c.fillRect(Math.round(x + Math.cos(a) * rr), Math.round(y + Math.sin(a) * rr * 0.6 - k * 6), 2, 2);
-      }
-      c.globalAlpha = 1;
-    } else if (fx.kind === 'coin') {
-      if (k > 0.8) return;
-      const yy = Math.round(y - k * 16);
-      c.fillStyle = '#c07c2c'; c.fillRect(Math.round(x) - 2, yy - 2, 5, 5);
-      c.fillStyle = '#ffe070'; c.fillRect(Math.round(x) - 1, yy - 2, 3, 4);
-      c.fillStyle = '#fff8c0'; c.fillRect(Math.round(x) - 1, yy - 1, 1, 2);
-    } else if (fx.kind === 'smash') {
-      dottedRing(c, x, y, 8 + k * 40, 3 + k * 14, `rgba(224,200,144,${Math.max(0, 0.9 - k)})`, 0);
-    }
+  private hover(t: number): number {
+    return FLY_Z - Math.round(Math.sin(t / 500) * 3);
   }
+
+  private climb(e: Enemy): number {
+    const rest = this.game.layout.total - e.s;
+    return e.flying || rest > RAMP ? 0 : Math.round(CASTLE.climb * (1 - rest / RAMP));
+  }
+
+  private drawHealth(e: Enemy, p: Pt): void {
+    if (e.hp >= e.maxHp) return;
+    const c = this.c, k = Math.max(0, e.hp / e.maxHp);
+    const w = e.type === 'dragon' ? 64 : e.type === 'cyclops' ? 30 : e.type === 'orc' ? 22 : 16;
+    const x = Math.round(p.x - w / 2), y = Math.round(p.y - this.climb(e) - this.art.anims.get(e.type)!.anchorY - 5);
+    const [lit, base] = k > 0.6 ? ['#b8e070', '#6aa03c'] : k > 0.3 ? ['#ffe070', '#d08c2c'] : ['#ff9070', '#c83c30'];
+    c.fillStyle = '#17112a'; c.fillRect(x - 1, y - 1, w + 2, 5);
+    c.fillStyle = '#4a3a48'; c.fillRect(x, y, w, 3);
+    const fill = Math.max(1, Math.round(w * k));
+    c.fillStyle = base; c.fillRect(x, y, fill, 3);
+    c.fillStyle = lit; c.fillRect(x, y, fill, 1);
+  }
+
+  /** A fallen enemy flashes, sinks and fades. */
+  private drawCorpse(e: Effect, p: Pt): void {
+    const k = (this.game.time - e.t0) / 360;
+    if (k >= 1 || !e.enemy) return;
+    const { c } = this, a = this.art.anims.get(e.enemy)!, f = a.frames[0].img;
+    const h = Math.max(1, Math.round(a.h * (1 - k * 0.65))), w = Math.round(a.w * (1 + k * 0.2));
+    c.globalAlpha = 1 - k;
+    c.drawImage(f, Math.round(p.x - w / 2), Math.round(p.y - e.z + (a.h - a.anchorY) - h), w, h);
+    if (k < 0.35) { c.globalCompositeOperation = 'lighter'; c.drawImage(f, Math.round(p.x - w / 2), Math.round(p.y - e.z + (a.h - a.anchorY) - h), w, h); c.globalCompositeOperation = 'source-over'; }
+    c.globalAlpha = 1;
+  }
+
+  private drawShot(s: Shot, t: number, glows: GlowQueue, lights: LightQueue): void {
+    const p = this.shotAt(s);
+    if (s.kind === 'arrow' || s.kind === 'iceShard') {
+      const set = s.kind === 'arrow' ? this.art.arrow : this.art.ice;
+      const img = set[((Math.round((p.heading / (Math.PI * 2)) * HEADINGS) % HEADINGS) + HEADINGS) % HEADINGS];
+      const x = Math.round(p.x - img.width / 2), y = Math.round(p.y - img.height / 2);
+      this.c.drawImage(img, x, y);
+      if (s.kind === 'iceShard') { glows.push({ img, x, y }); lights.push({ x: p.x, y: p.y, r: 16, color: '#9ce4f8' }); }
+      return;
+    }
+    const a = this.art.anims.get(s.kind)!;
+    drawAnim(this.c, a, t, p.x, p.y + a.h / 2, Math.cos(p.heading) < 0, 0, glows, lights);
+  }
+
+  // ------------------------------------------------------------------ light
 
   /**
    * Copy the scene around the cursor before night darkens it, warm it up and cut it
@@ -523,18 +609,33 @@ export class KingdomScene {
     return { x, y, r };
   }
 
+  /** Soft round light, painted once per colour and size. */
+  private lightDisc(r: number, color: string, strength: number): Img {
+    const key = `${r}|${color}|${strength}`;
+    let d = this.lightDiscs.get(key);
+    if (!d) {
+      d = document.createElement('canvas');
+      d.width = d.height = r * 2;
+      const g = d.getContext('2d')!, grad = g.createRadialGradient(r, r, 0, r, r, r);
+      grad.addColorStop(0, hexA(color, strength));
+      grad.addColorStop(0.5, hexA(color, strength * 0.35));
+      grad.addColorStop(1, hexA(color, 0));
+      g.fillStyle = grad;
+      g.fillRect(0, 0, r * 2, r * 2);
+      this.lightDiscs.set(key, d);
+    }
+    return d;
+  }
+
   private lighting(t: number, glows: GlowQueue, lights: LightQueue): void {
     const c = this.c;
-    const { W, H } = this;
+    const { W, H } = this.cam;
     const mood = this.mood;
     const torch = mood === 'night' && this.torch && this.cursor ? this.captureTorch(t) : null;
-    if (mood === 'night') {
+    if (mood !== 'day') {
       c.globalCompositeOperation = 'multiply';
-      c.fillStyle = '#4a5aa0'; c.fillRect(0, 0, W, H);
-      c.fillStyle = '#8a96c8'; c.fillRect(0, 0, W, H);
-    } else if (mood === 'dusk') {
-      c.globalCompositeOperation = 'multiply';
-      c.fillStyle = '#f0b890'; c.fillRect(0, 0, W, H);
+      c.fillStyle = mood === 'night' ? '#6b78b6' : '#f4bc94';
+      c.fillRect(0, 0, W, H);
     }
     if (mood !== 'night') {
       c.globalCompositeOperation = 'screen';
@@ -543,52 +644,38 @@ export class KingdomScene {
       c.globalAlpha = 1;
     }
     c.globalCompositeOperation = 'source-over';
-    const off = (t / 120) % (W * 2);
-    c.globalAlpha = mood === 'night' ? 0.55 : 0.8;
-    c.drawImage(this.fogImg, -off, 0);
-    c.drawImage(this.fogImg, W * 2 - off, 0);
-    c.globalAlpha = 1;
-    if (torch) {
-      // put the un-darkened, warm-tinted map back inside the torch circle
-      c.globalCompositeOperation = 'source-over';
-      c.drawImage(this.torchBuf, torch.x - TORCH_R, torch.y - TORCH_R);
-    }
+    const off = (t / 120) % (W * 2), fogY = this.groundTop - 24;
+    c.drawImage(this.fogImg, -off, fogY);
+    c.drawImage(this.fogImg, W * 2 - off, fogY);
+    if (torch) c.drawImage(this.torchBuf, torch.x - TORCH_R, torch.y - TORCH_R); // the un-darkened, warm-tinted map
     if (mood !== 'day') {
       for (const gq of glows) c.drawImage(gq.img, gq.x, gq.y);
       c.globalCompositeOperation = 'lighter';
-      const strength = mood === 'night' ? 0.32 : 0.18;
+      const strength = mood === 'night' ? 0.34 : 0.18;
       for (const l of lights) {
-        const grad = c.createRadialGradient(l.x, l.y, 0, l.x, l.y, l.r);
-        grad.addColorStop(0, hexA(l.color, strength));
-        grad.addColorStop(0.5, hexA(l.color, strength * 0.35));
-        grad.addColorStop(1, hexA(l.color, 0));
-        c.fillStyle = grad;
-        c.fillRect(l.x - l.r, l.y - l.r, l.r * 2, l.r * 2);
+        const r = Math.round(l.r);
+        c.drawImage(this.lightDisc(r, l.color, strength), Math.round(l.x - r), Math.round(l.y - r));
       }
     }
     if (torch) {
       // faint warm glow on top, so the lit circle reads as firelight
-      const { x, y, r } = torch;
       c.globalCompositeOperation = 'lighter';
-      const grad = c.createRadialGradient(x, y, 0, x, y, r);
-      grad.addColorStop(0, 'rgba(255,170,90,0.16)');
-      grad.addColorStop(1, 'rgba(255,120,60,0)');
-      c.fillStyle = grad;
-      c.fillRect(x - r, y - r, r * 2, r * 2);
+      c.drawImage(this.lightDisc(60, '#ffaa5a', 0.16), torch.x - 60, torch.y - 60);
     }
     c.globalCompositeOperation = mood === 'night' ? 'lighter' : 'source-over';
     for (const m of this.motes) {
       const blink = Math.sin(t / 400 + m.phase * 3);
+      const x = Math.round(m.x), y = Math.round(m.y);
       if (mood === 'night') {
         if (blink < -0.2) continue;
         c.fillStyle = 'rgba(220,255,120,0.9)';
-        c.fillRect(Math.round(m.x), Math.round(m.y), 1, 1);
+        c.fillRect(x, y, 1, 1);
         c.fillStyle = 'rgba(180,255,90,0.25)';
-        c.fillRect(Math.round(m.x) - 1, Math.round(m.y), 3, 1);
-        c.fillRect(Math.round(m.x), Math.round(m.y) - 1, 1, 3);
+        c.fillRect(x - 1, y, 3, 1);
+        c.fillRect(x, y - 1, 1, 3);
       } else if (blink > 0.3) {
-        c.fillStyle = mood === 'dusk' ? 'rgba(255,200,120,0.8)' : 'rgba(255,250,200,0.75)';
-        c.fillRect(Math.round(m.x), Math.round(m.y), 1, 1);
+        c.fillStyle = mood === 'dusk' ? 'rgba(255,200,120,0.8)' : 'rgba(255,250,200,0.7)';
+        c.fillRect(x, y, 1, 1);
       }
     }
     c.globalCompositeOperation = 'source-over';
@@ -599,6 +686,10 @@ export class KingdomScene {
 /** Torch capture size (view px); the lit circle flickers inside it. */
 const TORCH_R = 66;
 
+function release(img: Img | undefined): void {
+  if (img) { img.width = 0; img.height = 0; }
+}
+
 function canvasFrom(img: ImageData): Img {
   const cv = document.createElement('canvas');
   cv.width = img.width; cv.height = img.height;
@@ -606,12 +697,12 @@ function canvasFrom(img: ImageData): Img {
   return cv;
 }
 
-/** Dashed pixel ellipse that slowly rotates (spot markers, range rings). */
-function dottedRing(c: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number, color: string, phase: number): void {
+/** Pixel ellipse outline. With dash > 1 it is broken into dashes that slowly turn (phase in turns). */
+function ring(c: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number, color: string, phase: number, dash: number): void {
   c.fillStyle = color;
-  const n = Math.max(16, Math.round(rx * 1.6));
+  const n = Math.max(24, Math.round((rx + ry) * 3.2)), dashes = Math.max(4, Math.round(n / (dash * 3)));
   for (let i = 0; i < n; i++) {
-    if ((i + Math.floor(phase)) % 3 === 0) continue;
+    if (dash > 1 && (((i / n + phase) * dashes) % 1) > 0.62) continue;
     const a = (i / n) * Math.PI * 2;
     c.fillRect(Math.round(cx + Math.cos(a) * rx), Math.round(cy + Math.sin(a) * ry), 1, 1);
   }
