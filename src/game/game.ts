@@ -48,6 +48,8 @@ export type Effect = {
   value?: number;
   /** who died (death) */
   enemy?: EnemyType;
+  /** its unit number, which decides its look */
+  unit?: number;
 };
 
 export type Result = { won: boolean; score: number; wave: number; hp: number; kills: number; breakdown: [string, number][] };
@@ -372,7 +374,7 @@ export class Game {
         this.score += spec.score;
         this.kills++;
         const z = e.flying ? FLY_Z : 0;
-        this.effect({ kind: 'death', x: e.x, y: e.y, z, color: '#ffffff', enemy: e.type });
+        this.effect({ kind: 'death', x: e.x, y: e.y, z, color: '#ffffff', enemy: e.type, unit: e.id });
         this.effect({ kind: 'coin', x: e.x, y: e.y, z: z + 26, color: '#ffe070', value: spec.gold });
       }
       const ids = new Set(dead.map((e) => e.id));

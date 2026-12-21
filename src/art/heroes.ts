@@ -14,11 +14,11 @@ export type HeroLevel = 0 | 1 | 2;
 /** Room around the source frame for mantles. */
 export const PAD = { x: 9, top: 4 };
 
-type Box = [x0: number, y0: number, x1: number, y1: number];
-type Shift = { dx: number; dy: number };
+export type Box = [x0: number, y0: number, x1: number, y1: number];
+export type Shift = { dx: number; dy: number };
 
 /** Displacement of the pixels inside `box` between the first frame and frame `f`. */
-function track(sheet: IndexedSheet, f: number, box: Box): Shift {
+export function track(sheet: IndexedSheet, f: number, box: Box): Shift {
   const a = sheet.frames[0], b = sheet.frames[f % sheet.frames.length];
   if (a === b) return { dx: 0, dy: 0 };
   const rgb = sheetColours(sheet);
@@ -46,7 +46,7 @@ function sheetColours(sheet: IndexedSheet): Map<string, number[]> {
 }
 
 /** Hue in degrees, saturation and lightness 0..1 of a hex colour. */
-function hsl(c: string): { h: number; s: number; l: number } {
+export function hsl(c: string): { h: number; s: number; l: number } {
   const [r, g, b] = hexToRgba(c), max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
   const h = !d ? 0 : max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
   return { h: h * 60, s: max ? d / max : 0, l: (r * 0.3 + g * 0.59 + b * 0.11) / 255 };
@@ -55,7 +55,7 @@ function hsl(c: string): { h: number; s: number; l: number } {
  * Tint a colour while keeping its brushwork: lightness stays (times `gain`), the hue comes
  * from `dye`, and a share of the old colour shows through like worn cloth.
  */
-function glaze(c: string, dye: string, gain = 1, keep = 0.22): string {
+export function glaze(c: string, dye: string, gain = 1, keep = 0.22): string {
   const src = hexToRgba(c), d = hexToRgba(dye);
   const lum = (v: ArrayLike<number>) => v[0] * 0.3 + v[1] * 0.59 + v[2] * 0.11;
   const l = lum(src) * gain, k = l / Math.max(1, lum(d));
@@ -69,8 +69,8 @@ const DYE = {
   navy: '#2f4a72', bone: '#b8c0c4', night: '#2c3c5c',
 };
 type Tones = readonly [light: string, mid: string, dark: string, deep: string];
-const WOLF: Tones = ['#bdb4a4', '#938a7d', '#655e57', '#393535'];
-const BEAR: Tones = ['#8d7252', '#66513b', '#44372c', '#262120'];
+export const WOLF: Tones = ['#bdb4a4', '#938a7d', '#655e57', '#393535'];
+export const BEAR: Tones = ['#8d7252', '#66513b', '#44372c', '#262120'];
 const RAVEN: Tones = ['#646478', '#40404f', '#292932', '#17181d'];
 const SNOW: Tones = ['#ece8da', '#c4c4bc', '#92979a', '#5f666e'];
 const CLOAK = {
@@ -82,7 +82,7 @@ const CLOAK = {
  * and `open` (measured from the left one) leaves the throat or the beard uncovered.
  * The tufts are seeded, so they stay put from frame to frame.
  */
-function mantle(pc: LitCanvas, x0: number, y0: number, x1: number, y1: number, tones: Tones, depth: number, open: [number, number], seed: number): void {
+export function mantle(pc: LitCanvas, x0: number, y0: number, x1: number, y1: number, tones: Tones, depth: number, open: [number, number], seed: number): void {
   const r = rng(seed), w = x1 - x0, bits = Array.from({ length: 331 }, () => r());
   const bit = (a: number, b: number) => bits[(((a * 31 + b * 57) % 331) + 331) % 331];
   for (let i = -2; i <= w + 2; i++) {
@@ -146,10 +146,10 @@ type Pose = {
   torso?: Box; bow?: (x: number, y: number) => boolean;
 };
 type Dresser = (pc: LitCanvas, level: 1 | 2, at: { pose: Pose; head: Shift; chest: Shift; sway: number }) => void;
-const within = (b: Box, x: number, y: number) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
+export const within = (b: Box, x: number, y: number) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
 
 /** Recolour every painted pixel that does not glow; return null to leave it alone. */
-function recolour(pc: LitCanvas, f: (c: string, k: ReturnType<typeof hsl>, x: number, y: number) => string | null): void {
+export function recolour(pc: LitCanvas, f: (c: string, k: ReturnType<typeof hsl>, x: number, y: number) => string | null): void {
   for (let y = 0; y < pc.h; y++) for (let x = 0; x < pc.w; x++) {
     const c = pc.get(x, y);
     if (c === null || pc.emissive.get(x, y) !== null) continue;

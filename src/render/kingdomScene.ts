@@ -3,7 +3,7 @@
 // picks how the map is turned and zoomed; world.ts plants the scenery around it.
 
 import { HAZE } from '../art/palette';
-import { SPRITES, heroSprite } from '../art/index';
+import { SPRITES, enemySprite, heroSprite } from '../art/index';
 import { rng } from '../art/pixel';
 import { arrow, iceShard } from '../art/projectiles';
 import { MILL_HUB, SAIL_C, SAIL_FRAMES, sails } from '../art/props';
@@ -554,7 +554,7 @@ export class KingdomScene {
 
   private drawEnemy(e: Enemy, p: Pt, t: number, glows: GlowQueue, lights: LightQueue): void {
     const { c, game: g } = this;
-    const a = this.art.anims.get(e.type)!;
+    const a = this.art.anims.get(enemySprite(e.type, e.id))!;
     const left = this.faceLeft(e);
     const y = p.y - this.climb(e);
     // fade in at the edge of the map and out through the gate
@@ -588,7 +588,7 @@ export class KingdomScene {
     if (e.hp >= e.maxHp) return;
     const c = this.c, k = Math.max(0, e.hp / e.maxHp);
     const w = e.type === 'dragon' ? 64 : e.type === 'cyclops' ? 30 : e.type === 'orc' ? 22 : 16;
-    const x = Math.round(p.x - w / 2), y = Math.round(p.y - this.climb(e) - this.art.anims.get(e.type)!.anchorY - 5);
+    const x = Math.round(p.x - w / 2), y = Math.round(p.y - this.climb(e) - this.art.anims.get(e.type)!.anchorY - (e.flying ? 5 : 1));
     const [lit, base] = k > 0.6 ? ['#c2d468', '#7c9c38'] : k > 0.3 ? ['#eec05a', '#b07830'] : ['#e0643e', '#96342a'];
     c.fillStyle = '#14171b'; c.fillRect(x - 1, y - 1, w + 2, 5);
     c.fillStyle = '#3f3d3a'; c.fillRect(x, y, w, 3);
@@ -601,7 +601,7 @@ export class KingdomScene {
   private drawCorpse(e: Effect, p: Pt): void {
     const k = (this.game.time - e.t0) / 360;
     if (k >= 1 || !e.enemy) return;
-    const { c } = this, a = this.art.anims.get(e.enemy)!, f = a.frame(0).img;
+    const { c } = this, a = this.art.anims.get(enemySprite(e.enemy, e.unit))!, f = a.frame(0).img;
     const h = Math.max(1, Math.round(a.h * (1 - k * 0.65))), w = Math.round(a.w * (1 + k * 0.2));
     c.globalAlpha = 1 - k;
     c.drawImage(f, Math.round(p.x - w / 2), Math.round(p.y - e.z + (a.h - a.anchorY) - h), w, h);

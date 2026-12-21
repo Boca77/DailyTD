@@ -2,8 +2,9 @@ import type { LitCanvas } from './pixel';
 import { fireball } from './enemies';
 import { arrow, magicBolt, iceShard } from './projectiles';
 import { indexedFrame, type IndexedSheet } from './imported';
+import { LOOKS, walkerFrame, type Walker } from './warband';
 import { PAD, heroFrame, type HeroLevel } from './heroes';
-import type { DefType } from '../game/config';
+import type { DefType, EnemyType } from '../game/config';
 import { ARCHER_IDLE } from './generated/archer_idle';
 import { ARCHER_ATTACK } from './generated/archer_attack';
 import { ATTACK_MS } from '../game/game';
@@ -32,6 +33,17 @@ function generated(id: string, kind: Kind, sheet: IndexedSheet, frameMs: number,
   return { id, kind, frames: sheet.frames.length, frameMs, anchorY, draw: (f) => indexedFrame(sheet, f) };
 }
 
+/** Sprite id of an enemy; walking ones come in several looks, spread over a crowd by unit number. */
+export const enemySprite = (type: EnemyType, unit = 0) => { const k = type === 'dragon' ? 0 : (unit * 7 + (unit >> 2)) % LOOKS; return k ? `${type}_${k + 1}` : type; };
+
+/** A walking enemy in all its looks. */
+function warband(type: Walker, sheet: IndexedSheet, frameMs: number): SpriteDef[] {
+  return Array.from({ length: LOOKS }, (_, look): SpriteDef => ({
+    id: look ? `${type}_${look + 1}` : type, kind: 'enemy', frames: sheet.frames.length, frameMs, anchorY: sheet.anchorY + PAD.top,
+    draw: (f) => walkerFrame(type, sheet, look, f),
+  }));
+}
+
 /** Sprite id of a hero at a level (0-based): archer, archer_2, archer_3, archer_attack_2 ... */
 export const heroSprite = (type: DefType, level: HeroLevel, attacking = false) => `${type}${attacking ? '_attack' : ''}${level ? `_${level + 1}` : ''}`;
 
@@ -58,9 +70,9 @@ export const SPRITES: SpriteDef[] = [
   ...hero('mage', true, 'mage', MAGE_IDLE, loop(MAGE_IDLE, 520)),
   ...hero('icewizard', false, 'icewizard', ICEWIZARD_IDLE, loop(ICEWIZARD_IDLE, 1360)),
   ...hero('icewizard', true, 'icewizard', ICEWIZARD_IDLE, loop(ICEWIZARD_IDLE, 520)),
-  generated('goblin', 'enemy', GOBLIN_WALK, loop(GOBLIN_WALK, 520)),
-  generated('orc', 'enemy', ORC_WALK, loop(ORC_WALK, 800)),
-  generated('cyclops', 'enemy', CYCLOPS_WALK, loop(CYCLOPS_WALK, 1050)),
+  ...warband('goblin', GOBLIN_WALK, loop(GOBLIN_WALK, 520)),
+  ...warband('orc', ORC_WALK, loop(ORC_WALK, 800)),
+  ...warband('cyclops', CYCLOPS_WALK, loop(CYCLOPS_WALK, 1050)),
   // flying: anchor sits ~72% down the frame, not at the feet
   generated('dragon', 'boss', DRAGON_FLY, loop(DRAGON_FLY, 640), Math.round(DRAGON_FLY.h * 0.72)),
   { id: 'arrow', kind: 'projectile', frames: 1, frameMs: 1000, draw: () => arrow() },
