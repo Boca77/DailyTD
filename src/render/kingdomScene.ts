@@ -2,7 +2,7 @@
 // The scene is drawn at 1 world px = 1 canvas px, then enlarged to the screen. view.ts
 // picks how the map is turned and zoomed; world.ts plants the scenery around it.
 
-import { SPRITES } from '../art/index';
+import { SPRITES, heroSprite } from '../art/index';
 import { rng } from '../art/pixel';
 import { arrow, iceShard } from '../art/projectiles';
 import { MILL_HUB, SAIL_FRAMES, sails } from '../art/props';
@@ -57,6 +57,7 @@ export class KingdomScene {
   private cssH = 0;
   private raf = 0;
   private resizeTimer = 0;
+  private seenLevel = new WeakMap<Defender, number>();
   private last = 0;
 
   private art = loadArt();
@@ -132,7 +133,7 @@ export class KingdomScene {
   /** Where a spot is on screen in CSS px, and how tall a character on it is (for placing the build menu). */
   spotToClient(i: number): { x: number; y: number; bodyH: number } {
     const s = this.spots[i], k = this.cam.scale;
-    return { x: s.x * k, y: s.y * k, bodyH: 58 * k };
+    return { x: s.x * k, y: s.y * k, bodyH: 66 * k };
   }
 
   /**
@@ -485,10 +486,17 @@ export class KingdomScene {
   private drawDefender(d: Defender, p: Pt, t: number, glows: GlowQueue, lights: LightQueue): void {
     const { c, game: g } = this;
     const attacking = g.time < d.attackUntil;
-    const a = this.art.anims.get(attacking ? `${d.type}_attack` : d.type)!;
+    const a = this.art.anims.get(heroSprite(d.type, d.level, attacking))!;
     // the attack plays from its first frame at the moment of the shot
     const animT = attacking ? g.time - (d.attackUntil - ATTACK_MS) : t;
     if (d.level === 2) ring(c, p.x, p.y, 15, 7, `rgba(255,224,112,${0.65 + 0.3 * Math.sin(t / 300)})`, t / 2600, 4);
+    // new gear arrives in a burst of the hero's own magic
+    if (d.level > (this.seenLevel.get(d) ?? d.level)) {
+      const tones = d.type === 'archer' ? ['#fff8c0', '#eec05a', '#c8903a'] : d.type === 'mage' ? ['#ffe8ff', '#f0a8ff', '#8a48d0'] : ['#ffffff', '#9ce4f8', '#3a88c8'];
+      this.fx.burst(p.x, p.y - 26, 34, 58, 700, tones, { lit: true, size: 2, up: 18, g: 40 });
+      this.fx.burst(p.x, p.y, 18, 46, 520, tones, { lit: true, size: 2, flat: 0.45 });
+    }
+    this.seenLevel.set(d, d.level);
     pixelEllipse(c, p.x, p.y, 11, 4, SHADOW);
     drawAnim(c, a, animT, p.x, p.y + 1, this.faceLeft(d), attacking ? 0 : d.offset, glows, lights);
     // a gold chevron for each upgrade

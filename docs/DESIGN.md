@@ -192,6 +192,7 @@ src/
 
 ## 11. Art pipeline (placeholders → generated sprites)
 
+- **Hero levels:** every hero changes at levels 2 and 3 (`src/art/heroes.ts`): new cloth colours plus gear that follows the body from frame to frame. Archer: scout, steel ranger, royal marksman. Mage: acolyte, gold-shouldered sorcerer, horned archmage. Ice wizard: apprentice, fur-collared frost mage, winter king. If a hero video is replaced, check the first-frame positions in `POSES`.
 - **v0 (now):** pixel art drawn in code (`src/art/`) with a shared palette, light from the upper left and automatic outlines. `npm run sprites` exports every sprite as a PNG strip to `public/sprites/` with `sprites.json` frame data.
 - **Later:** swap in real sprite sheets with no code changes, by following this spec:
   - Tiles: 32×16 px iso diamond (tile surface), 32×24 including side depth.

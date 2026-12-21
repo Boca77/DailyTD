@@ -36,7 +36,8 @@ export function grade(c: string): string {
   }).join('');
 }
 
-export function indexedFrame(sheet: IndexedSheet, frame: number): LitCanvas {
+/** A frame without its outline, so gear can still be added. */
+export function rawFrame(sheet: IndexedSheet, frame: number): LitCanvas {
   const pc = new LitCanvas(sheet.w, sheet.h);
   let gx = 0, gy = 0, gn = 0;
   const colours = sheet.palette.map((c) => (sheet.glow.includes(c) ? c : grade(c)));
@@ -53,6 +54,11 @@ export function indexedFrame(sheet: IndexedSheet, frame: number): LitCanvas {
   }
   // a staff crystal or a magic orb also lights its surroundings
   if (gn > 5) pc.light(gx / gn, gy / gn, 22, sheet.glow[0]);
+  return pc;
+}
+
+export function indexedFrame(sheet: IndexedSheet, frame: number): LitCanvas {
+  const pc = rawFrame(sheet, frame);
   selectiveOutline(pc, 0.8);
   return pc;
 }

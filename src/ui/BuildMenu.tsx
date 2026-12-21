@@ -1,23 +1,24 @@
 import { useEffect, useRef } from 'react';
-import { SPRITES } from '../art/index';
+import { SPRITES, heroSprite } from '../art/index';
+import { PAD, type HeroLevel } from '../art/heroes';
 import type { Game } from '../game/game';
 import { DEFENDERS, type DefType } from '../game/config';
 
 type Props = { game: Game; spot: number; gold: number; anchor: { x: number; y: number; bodyH: number } };
 
-/** Hero portrait: head and shoulders cut from the idle sprite. */
-function Portrait({ type }: { type: DefType }) {
+/** Hero portrait: head and shoulders cut from the idle sprite of that level. */
+function Portrait({ type, level = 0 }: { type: DefType; level?: HeroLevel }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
-    const cv = ref.current!, def = SPRITES.find((s) => s.id === type)!;
+    const cv = ref.current!, def = SPRITES.find((s) => s.id === heroSprite(type, level))!;
     const pc = def.draw(0);
     const src = document.createElement('canvas');
     src.width = pc.w; src.height = pc.h;
     src.getContext('2d')!.putImageData(new ImageData(pc.toRGBA() as Uint8ClampedArray<ArrayBuffer>, pc.w, pc.h), 0, 0);
     const g = cv.getContext('2d')!;
     g.clearRect(0, 0, cv.width, cv.height);
-    g.drawImage(src, Math.round((cv.width - pc.w) / 2), 1);
-  }, [type]);
+    g.drawImage(src, Math.round((cv.width - pc.w) / 2), level ? 5 - PAD.top : 1);
+  }, [type, level]);
   return <canvas ref={ref} width={34} height={30} className="menu-portrait" aria-hidden />;
 }
 
@@ -63,7 +64,7 @@ export function BuildMenu({ game, spot, gold, anchor }: Props) {
             const cur = DEFENDERS[d.type].levels[d.level];
             return (
               <button className="menu-row" disabled={cost === null || gold < cost} onClick={() => game.upgrade(spot)}>
-                <span className="menu-icon">⬆</span>
+                <Portrait type={d.type} level={Math.min(2, d.level + 1) as HeroLevel} />
                 <span className="menu-text">
                   <span className="menu-name">{cost === null ? 'Max level' : 'Upgrade'}</span>
                   <span className="menu-blurb">

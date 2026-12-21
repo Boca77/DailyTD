@@ -2,6 +2,8 @@ import type { LitCanvas } from './pixel';
 import { fireball } from './enemies';
 import { arrow, magicBolt, iceShard } from './projectiles';
 import { indexedFrame, type IndexedSheet } from './imported';
+import { PAD, heroFrame, type HeroLevel } from './heroes';
+import type { DefType } from '../game/config';
 import { ARCHER_IDLE } from './generated/archer_idle';
 import { ARCHER_ATTACK } from './generated/archer_attack';
 import { ATTACK_MS } from '../game/game';
@@ -30,18 +32,32 @@ function generated(id: string, kind: Kind, sheet: IndexedSheet, frameMs: number,
   return { id, kind, frames: sheet.frames.length, frameMs, anchorY, draw: (f) => indexedFrame(sheet, f) };
 }
 
+/** Sprite id of a hero at a level (0-based): archer, archer_2, archer_3, archer_attack_2 ... */
+export const heroSprite = (type: DefType, level: HeroLevel, attacking = false) => `${type}${attacking ? '_attack' : ''}${level ? `_${level + 1}` : ''}`;
+
+/** A hero at all three levels. `pose` says where its gear sits on this sheet. */
+function hero(type: DefType, attacking: boolean, pose: string, sheet: IndexedSheet, frameMs: number): SpriteDef[] {
+  return [
+    generated(heroSprite(type, 0, attacking), 'defender', sheet, frameMs),
+    ...([1, 2] as const).map((lv): SpriteDef => ({
+      id: heroSprite(type, lv, attacking), kind: 'defender', frames: sheet.frames.length, frameMs, anchorY: sheet.anchorY + PAD.top,
+      draw: (f) => heroFrame(type, pose, sheet, lv, f),
+    })),
+  ];
+}
+
 // Walk cycles keep their full-loop length whatever the frame count, so stride still
 // matches movement speed. The archer has a real shooting animation; mage and ice wizard
 // attacks reuse their idle frames at a quicker pace.
 const loop = (sheet: IndexedSheet, ms: number) => ms / sheet.frames.length;
 export const SPRITES: SpriteDef[] = [
-  generated('archer', 'defender', ARCHER_IDLE, loop(ARCHER_IDLE, 1280)),
+  ...hero('archer', false, 'archer', ARCHER_IDLE, loop(ARCHER_IDLE, 1280)),
   // one full shot (draw, release, follow-through, relax) per attack
-  generated('archer_attack', 'defender', ARCHER_ATTACK, loop(ARCHER_ATTACK, ATTACK_MS)),
-  generated('mage', 'defender', MAGE_IDLE, loop(MAGE_IDLE, 1200)),
-  generated('mage_attack', 'defender', MAGE_IDLE, loop(MAGE_IDLE, 520)),
-  generated('icewizard', 'defender', ICEWIZARD_IDLE, loop(ICEWIZARD_IDLE, 1360)),
-  generated('icewizard_attack', 'defender', ICEWIZARD_IDLE, loop(ICEWIZARD_IDLE, 520)),
+  ...hero('archer', true, 'archer_attack', ARCHER_ATTACK, loop(ARCHER_ATTACK, ATTACK_MS)),
+  ...hero('mage', false, 'mage', MAGE_IDLE, loop(MAGE_IDLE, 1200)),
+  ...hero('mage', true, 'mage', MAGE_IDLE, loop(MAGE_IDLE, 520)),
+  ...hero('icewizard', false, 'icewizard', ICEWIZARD_IDLE, loop(ICEWIZARD_IDLE, 1360)),
+  ...hero('icewizard', true, 'icewizard', ICEWIZARD_IDLE, loop(ICEWIZARD_IDLE, 520)),
   generated('goblin', 'enemy', GOBLIN_WALK, loop(GOBLIN_WALK, 520)),
   generated('orc', 'enemy', ORC_WALK, loop(ORC_WALK, 800)),
   generated('cyclops', 'enemy', CYCLOPS_WALK, loop(CYCLOPS_WALK, 1050)),
