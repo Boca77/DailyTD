@@ -7,15 +7,15 @@
     "kind": "defender"
   },
   "archer_2": {
-    "frameWidth": 43,
-    "frameHeight": 56,
+    "frameWidth": 53,
+    "frameHeight": 58,
     "frames": 6,
     "frameMs": 213.33333333333334,
     "kind": "defender"
   },
   "archer_3": {
-    "frameWidth": 43,
-    "frameHeight": 56,
+    "frameWidth": 53,
+    "frameHeight": 58,
     "frames": 6,
     "frameMs": 213.33333333333334,
     "kind": "defender"
@@ -28,15 +28,15 @@
     "kind": "defender"
   },
   "archer_attack_2": {
-    "frameWidth": 52,
-    "frameHeight": 60,
+    "frameWidth": 62,
+    "frameHeight": 62,
     "frames": 4,
     "frameMs": 85,
     "kind": "defender"
   },
   "archer_attack_3": {
-    "frameWidth": 52,
-    "frameHeight": 60,
+    "frameWidth": 62,
+    "frameHeight": 62,
     "frames": 4,
     "frameMs": 85,
     "kind": "defender"
@@ -49,15 +49,15 @@
     "kind": "defender"
   },
   "mage_2": {
-    "frameWidth": 46,
-    "frameHeight": 59,
+    "frameWidth": 56,
+    "frameHeight": 61,
     "frames": 6,
     "frameMs": 200,
     "kind": "defender"
   },
   "mage_3": {
-    "frameWidth": 46,
-    "frameHeight": 59,
+    "frameWidth": 56,
+    "frameHeight": 61,
     "frames": 6,
     "frameMs": 200,
     "kind": "defender"
@@ -70,15 +70,15 @@
     "kind": "defender"
   },
   "mage_attack_2": {
-    "frameWidth": 46,
-    "frameHeight": 59,
+    "frameWidth": 56,
+    "frameHeight": 61,
     "frames": 6,
     "frameMs": 86.66666666666667,
     "kind": "defender"
   },
   "mage_attack_3": {
-    "frameWidth": 46,
-    "frameHeight": 59,
+    "frameWidth": 56,
+    "frameHeight": 61,
     "frames": 6,
     "frameMs": 86.66666666666667,
     "kind": "defender"
@@ -91,15 +91,15 @@
     "kind": "defender"
   },
   "icewizard_2": {
-    "frameWidth": 53,
-    "frameHeight": 64,
+    "frameWidth": 63,
+    "frameHeight": 66,
     "frames": 6,
     "frameMs": 226.66666666666666,
     "kind": "defender"
   },
   "icewizard_3": {
-    "frameWidth": 53,
-    "frameHeight": 64,
+    "frameWidth": 63,
+    "frameHeight": 66,
     "frames": 6,
     "frameMs": 226.66666666666666,
     "kind": "defender"
@@ -112,15 +112,15 @@
     "kind": "defender"
   },
   "icewizard_attack_2": {
-    "frameWidth": 53,
-    "frameHeight": 64,
+    "frameWidth": 63,
+    "frameHeight": 66,
     "frames": 6,
     "frameMs": 86.66666666666667,
     "kind": "defender"
   },
   "icewizard_attack_3": {
-    "frameWidth": 53,
-    "frameHeight": 64,
+    "frameWidth": 63,
+    "frameHeight": 66,
     "frames": 6,
     "frameMs": 86.66666666666667,
     "kind": "defender"

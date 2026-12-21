@@ -1,7 +1,8 @@
 // What a hero wears at each level. Level 1 is the character as it came from the video.
 // Levels 2 and 3 keep every fold and highlight of that painting and only re-tint it, so
-// leather becomes worn steel and cloth takes a new dye. The one thing drawn on top is a
-// rough mantle of fur or feathers. Colours stay muted; nothing shiny, clean or oversized.
+// leather becomes worn steel and cloth takes a new dye. Rank shows in the outline too: a close
+// collar of fur or feathers at level 2, and a narrow cloak behind at level 3. The body keeps
+// its lean shape. Colours stay muted; nothing shiny, clean, bulky or fanciful.
 // Positions are given on a sheet's first frame; `track` finds how far the head or chest
 // has moved in every later frame.
 import { INK, LitCanvas, hexToRgba, mix, rng, selectiveOutline } from './pixel';
@@ -11,7 +12,7 @@ import type { DefType } from '../game/config';
 export type HeroLevel = 0 | 1 | 2;
 
 /** Room around the source frame for mantles. */
-export const PAD = { x: 4, top: 2 };
+export const PAD = { x: 9, top: 4 };
 
 type Box = [x0: number, y0: number, x1: number, y1: number];
 type Shift = { dx: number; dy: number };
@@ -62,16 +63,19 @@ function glaze(c: string, dye: string, gain = 1, keep = 0.22): string {
 }
 
 const DYE = {
-  forest: '#48503a', oxblood: '#70342c',
-  steel: '#8b8d8c', blackSteel: '#6d6a68', brass: '#a8834a', horn: '#b7a27c',
-  plum: '#5c3f63', charcoal: '#4a4650',
-  slate: '#41607c', ashen: '#a9b4b8', night: '#35486a',
+  forest: '#414b36', oxblood: '#7c2f27',
+  steel: '#96989a', blackSteel: '#5f5d5e', brass: '#a8834a', horn: '#c4b08a',
+  wine: '#6a3038', black: '#3b3842',
+  navy: '#2f4a72', bone: '#b8c0c4', night: '#2c3c5c',
 };
 type Tones = readonly [light: string, mid: string, dark: string, deep: string];
-const WOLF: Tones = ['#a39a8c', '#7a7268', '#544e49', '#322f2f'];
-const BEAR: Tones = ['#75604a', '#554536', '#3a3029', '#231f1e'];
-const RAVEN: Tones = ['#5a5a68', '#3a3a47', '#26262f', '#17181d'];
-const SNOW: Tones = ['#d9d6cb', '#b0b1ac', '#82878a', '#575e66'];
+const WOLF: Tones = ['#bdb4a4', '#938a7d', '#655e57', '#393535'];
+const BEAR: Tones = ['#8d7252', '#66513b', '#44372c', '#262120'];
+const RAVEN: Tones = ['#646478', '#40404f', '#292932', '#17181d'];
+const SNOW: Tones = ['#ece8da', '#c4c4bc', '#92979a', '#5f666e'];
+const CLOAK = {
+  oxblood: ['#8a3a2e', '#682a25', '#47201f', '#291819'], raven: ['#45404f', '#322f3a', '#232229', '#17171b'], navy: ['#40587c', '#2e4262', '#202e46', '#161d2a'],
+} satisfies Record<string, Tones>;
 
 /**
  * A rough mantle over the shoulders. It hangs in uneven tufts between two shoulder points,
@@ -79,22 +83,58 @@ const SNOW: Tones = ['#d9d6cb', '#b0b1ac', '#82878a', '#575e66'];
  * The tufts are seeded, so they stay put from frame to frame.
  */
 function mantle(pc: LitCanvas, x0: number, y0: number, x1: number, y1: number, tones: Tones, depth: number, open: [number, number], seed: number): void {
-  const r = rng(seed), w = x1 - x0;
+  const r = rng(seed), w = x1 - x0, bits = Array.from({ length: 331 }, () => r());
+  const bit = (a: number, b: number) => bits[(((a * 31 + b * 57) % 331) + 331) % 331];
   for (let i = -2; i <= w + 2; i++) {
-    const u = Math.max(0, Math.min(1, i / w));
-    const crown = y0 + (y1 - y0) * u - Math.round(Math.sin(u * Math.PI) * 2) + (i < 0 || i > w ? 2 : 0);
-    const len = Math.round(depth * (0.55 + r() * 0.8) * (i < 0 || i > w ? 0.6 : 1)), lift = r() < 0.35 ? 1 : 0, tuft = r();
+    const u = Math.max(0, Math.min(1, i / w)), edge = Math.min(1, (Math.min(i, w - i) + 3) / 6); // 0 at the outer tips
+    const crown = Math.round(y0 + (y1 - y0) * u - Math.sin(u * Math.PI) * 2 + (1 - edge) * 4);
+    const len = Math.max(2, Math.round(depth * (0.5 + edge * 0.35 + bit(i, 3) * 0.4)));
     if (i >= open[0] && i <= open[1]) continue;
-    for (let j = -lift; j < len; j++) {
-      const x = x0 + i - (j > len * 0.6 && u < 0.5 ? 1 : 0), y = crown + j;
-      // sun from the left, each tuft dark at its root and tip
-      const t = u * 1.5 + (j / len) * 1.5 + (tuft - 0.5) * 2.4 + ((i * 7 + j * 5) % 4 === 0 ? 0.8 : 0);
+    for (let j = bit(i, 8) < 0.35 ? -1 : 0; j < len; j++) {
+      const x = x0 + i, y = crown + j;
+      // short overlapping locks, combed outward: light on the crown of each, dark between them
+      const comb = u < 0.5 ? j : -j, lock = Math.floor((i + comb * 0.6 + 40) / 2.4), row = Math.floor((j + (lock % 2) * 1.5) / 3);
+      const along = ((j + (lock % 2) * 1.5) % 3) / 3;
+      const t = 0.2 + u * 1.3 + (j / len) * 0.9 + (bit(lock, row) - 0.5) * 1.7 + along * 1.1;
       pc.set(x, y, tones[Math.max(0, Math.min(3, Math.round(t)))]);
       pc.emissive.clear(x, y);
     }
     // the mantle shades whatever is under it
     const under = pc.get(x0 + i, crown + len);
     if (under && pc.emissive.get(x0 + i, crown + len) === null) pc.set(x0 + i, crown + len, mix(under, INK, 0.5));
+  }
+}
+
+/** A long, heavy cloak behind the body, flaring towards a torn hem. `sway` moves the hem. */
+function cloak(pc: LitCanvas, x0: number, x1: number, top: number, hem: number, flare: number, tones: Tones, sway: number, seed: number): void {
+  const r = rng(seed), torn = Array.from({ length: 80 }, () => Math.round(r() * 4)), folds = Array.from({ length: 80 }, () => r()), wear = Array.from({ length: 331 }, () => r());
+  for (let y = top; y <= hem; y++) {
+    const k = (y - top) / (hem - top), drift = sway * k * k;
+    const l = Math.round(x0 - flare * k ** 0.7 + drift), q = Math.round(x1 + flare * k ** 0.7 + drift);
+    for (let x = l; x <= q; x++) {
+      const u = (x - l) / Math.max(1, q - l), n = Math.floor(u * 26);
+      if (y > hem - torn[n] || pc.get(x, y) !== null) continue;
+      // folds run the length of the cloth
+      const fold = folds[Math.floor(u * 22)], grain = wear[(x * 7 + Math.floor(y / 3) * 31) % 331];
+      const t = (x === l ? 0.3 : 1) + u * 1.1 + (fold - 0.5) * 2.4 + (grain - 0.5) * 0.9 + (k > 0.85 ? 0.6 : 0) + (k < 0.2 ? 0.8 : 0);
+      pc.set(x, y, tones[Math.max(0, Math.min(3, Math.round(t)))]);
+    }
+  }
+}
+
+/** Stronger magic: the glow inside `box` swells by a pixel and lights the edges that face it. */
+function kindle(pc: LitCanvas, box: Box, edge: string, radius: number): void {
+  const lit: [number, number][] = [];
+  const near = (x: number, y: number) => [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([i, j]) => pc.emissive.get(x + i, y + j) !== null).length;
+  for (let y = box[1]; y <= box[3]; y++) for (let x = box[0]; x <= box[2]; x++) {
+    if (pc.get(x, y) !== null) continue;
+    if ([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([i, j]) => pc.emissive.get(x + i, y + j) !== null && near(x + i, y + j) > 1)) lit.push([x, y]);
+  }
+  for (const [x, y] of lit) pc.glow(x, y, edge);
+  for (const l of pc.lights) l.r = radius;
+  for (let y = box[1]; y < pc.h - 8; y++) for (let x = PAD.x + 14; x < box[2]; x++) {
+    const c = pc.get(x, y), k = 0.6 - Math.max(0, y - box[3]) / 45;
+    if (c && k > 0 && pc.emissive.get(x, y) === null && pc.get(x + 1, y) === null) pc.set(x, y, mix(c, edge, k));
   }
 }
 
@@ -105,7 +145,7 @@ type Pose = {
   head: Box; chest: Box; left: [number, number]; right: [number, number];
   torso?: Box; bow?: (x: number, y: number) => boolean;
 };
-type Dresser = (pc: LitCanvas, level: 1 | 2, at: { pose: Pose; head: Shift; chest: Shift }) => void;
+type Dresser = (pc: LitCanvas, level: 1 | 2, at: { pose: Pose; head: Shift; chest: Shift; sway: number }) => void;
 const within = (b: Box, x: number, y: number) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
 
 /** Recolour every painted pixel that does not glow; return null to leave it alone. */
@@ -119,57 +159,67 @@ function recolour(pc: LitCanvas, f: (c: string, k: ReturnType<typeof hsl>, x: nu
 }
 const shoulders = (pose: Pose, s: Shift) => [PAD.x + pose.left[0] + s.dx, PAD.top + pose.left[1] + s.dy, PAD.x + pose.right[0] + s.dx, PAD.top + pose.right[1] + s.dy] as const;
 
-/** Scout -> ranger in a worn breastplate -> veteran in blackened steel and an oxblood cloak. */
-const dressArcher: Dresser = (pc, level, { pose, head, chest }) => {
+/** Scout -> ranger with helmet and breastplate -> veteran in black steel, bear fur and a long oxblood cloak. */
+const dressArcher: Dresser = (pc, level, { pose, head, chest, sway }) => {
+  const steel = level === 1 ? DYE.steel : DYE.blackSteel, shine = level === 1 ? 1.5 : 1.15;
   recolour(pc, (c, { h, s, l }, x, y) => {
-    const cloth = h > 46 && h < 200 && s > 0.1;
-    if (cloth && within([pose.left[0] - 3, pose.left[1] - 2, pose.left[0] + 3, pose.left[1] + 3], x - chest.dx, y - chest.dy)) return glaze(c, level === 1 ? DYE.steel : DYE.blackSteel, 1.1);
-    if (cloth) return level === 1 ? glaze(c, DYE.forest, 0.68, 0.14) : glaze(c, DYE.oxblood, 0.6, 0.12);
+    const cloth = h > 46 && h < 200 && s > 0.1, cx = x - chest.dx, cy = y - chest.dy;
+    const helmet = within([pose.head[0], pose.head[1] - 2, pose.head[2], pose.head[1] + 4], x - head.dx, y - head.dy);
+    if (cloth && helmet) return glaze(c, steel, level === 1 ? 1.15 : 0.95, 0.08);
+    if (cloth && within([pose.left[0] - 3, pose.left[1] - 2, pose.left[0] + 3, pose.left[1] + 3], cx, cy)) return glaze(c, steel, 1.1, 0.1);
+    if (cloth) return level === 1 ? glaze(c, DYE.forest, 0.62, 0.1) : glaze(c, DYE.oxblood, 0.72, 0.08);
     const brown = (h < 48 || h > 300) && l < 0.62;
-    if (brown && within(pose.torso!, x - chest.dx, y - chest.dy)) return glaze(c, level === 1 ? DYE.steel : DYE.blackSteel, level === 1 ? 1.42 : 1.1, 0.14);
-    if (level === 2 && l < 0.66 && pose.bow!(x, y)) return glaze(c, DYE.horn, 1.3);
-    if (brown && y > pose.torso![3] + chest.dy) return glaze(c, '#5e4a3a', 0.86); // darker, travelled boots and skirt
+    if (brown && within(pose.torso!, cx, cy)) return glaze(c, steel, shine, 0.1);
+    if (level === 2 && l < 0.66 && pose.bow!(x, y)) return glaze(c, DYE.horn, 1.5, 0.1);
+    if (brown && y > pose.torso![3] + chest.dy) return glaze(c, level === 1 ? '#5e4a3a' : '#443c3a', level === 1 ? 0.86 : 0.74);
     return null;
   });
+  // rim and nose guard of the helmet
+  const b = pose.head;
+  for (let x = b[0]; x <= b[2]; x++) {
+    const px = PAD.x + x + head.dx, py = PAD.top + b[1] + 4 + head.dy, c = pc.get(px, py);
+    if (c && hsl(c).l < 0.75) pc.set(px, py, glaze(c, level === 1 ? '#5c5f62' : DYE.brass, level === 1 ? 0.8 : 1.1, 0.05));
+  }
   const [lx, ly, rx, ry] = shoulders(pose, chest);
-  if (level === 2) {
-    mantle(pc, lx - 3, ly - 1, rx + 1, ry, BEAR, 4, [6, 7], 5);
-    // a thin brass band across the hood
-    const b = pose.head;
-    for (let x = b[0]; x <= b[2]; x++) {
-      const px = PAD.x + x + head.dx, py = PAD.top + b[1] + 4 + head.dy, c = pc.get(px, py);
-      if (c && hsl(c).l < 0.5) pc.set(px, py, glaze(c, DYE.brass, 1.7, 0.1));
-    }
+  if (level === 1) mantle(pc, lx, ly - 2, rx - 1, ry - 1, WOLF, 2, [5, 6], 5);
+  else {
+    mantle(pc, lx - 1, ly - 2, rx - 1, ry - 1, BEAR, 4, [5, 6], 5);
+    cloak(pc, lx - 2, rx, ly + 3, pc.h - 8, 2, CLOAK.oxblood, sway, 11);
   }
 };
 
-/** Acolyte -> sorcerer in dark plum -> archmage in charcoal under a raven mantle. */
-const dressMage: Dresser = (pc, level, { pose, head, chest }) => {
-  recolour(pc, (c, { h, s, l }, _x, y) => {
-    if (l < 0.05 || y > 49) return null; // the void under the hood, and the boots
-    if (h > 235 && h < 345 && s > 0.1) return level === 1 ? glaze(c, DYE.plum, 0.76) : glaze(c, DYE.charcoal, 0.72);
-    if (h >= 18 && h < 56 && s > 0.3 && l > 0.2) return glaze(c, DYE.brass, level === 1 ? 1 : 0.95, 0.4);
+/** Acolyte -> sorcerer in wine red and fur -> archmage in black, raven feathers and a ragged cloak. */
+const dressMage: Dresser = (pc, level, { pose, head, chest, sway }) => {
+  recolour(pc, (c, { h, s, l }, x, y) => {
+    if (l < 0.05 || y > 49 || (x > 26 && y < 14)) return null; // the void under the hood, the boots and the orb
+    if (h > 235 && h < 345 && s > 0.1) return level === 1 ? glaze(c, DYE.wine, 0.84, 0.06) : glaze(c, DYE.black, 0.58, 0.08);
+    if (h >= 18 && h < 56 && s > 0.3 && l > 0.2) return glaze(c, DYE.brass, level === 1 ? 1.12 : 0.9, 0.3);
     return null;
   });
   const [lx, ly, rx, ry] = shoulders(pose, chest);
-  mantle(pc, lx - 4, ly, rx + 1, ry, level === 1 ? BEAR : RAVEN, level === 1 ? 4 : 7, [8, 9], 3);
-  if (level === 2) {
-    // a faint glint where the eyes should be
-    for (const ex of [20]) pc.glow(PAD.x + ex + head.dx, PAD.top + 8 + head.dy, '#b98ad0');
-    for (const l of pc.lights) l.r = 30;
+  if (level === 1) mantle(pc, lx - 1, ly - 1, rx - 1, ry - 1, BEAR, 3, [5, 6], 3);
+  else {
+    mantle(pc, lx - 2, ly - 1, rx - 1, ry - 1, RAVEN, 5, [6, 7], 3);
+    cloak(pc, lx - 2, rx, ly + 8, pc.h - 7, 2, CLOAK.raven, sway, 13);
+    kindle(pc, [PAD.x + 25, 0, pc.w - 2, PAD.top + 13], '#8f4cc4', 34);
+    pc.glow(PAD.x + 20 + head.dx, PAD.top + 8 + head.dy, '#c79be0'); // the second eye
   }
 };
 
-/** Apprentice -> frost mage in wolf fur -> old master in ashen robes under snow fur. */
-const dressIce: Dresser = (pc, level, { pose, head, chest }) => {
+/** Apprentice -> frost mage in navy and wolf fur -> old master in bone white, snow fur and a dark cloak. */
+const dressIce: Dresser = (pc, level, { pose, head, chest, sway }) => {
   recolour(pc, (c, { h, s }, x, y) => {
     if (h < 165 || h > 345 || s < 0.14 || y > 55 || x > 28) return null; // boots and staff stay
-    if (level === 1) return glaze(c, DYE.slate, 0.7, 0.16);
-    return y - head.dy <= pose.head[3] ? glaze(c, DYE.night, 0.72) : glaze(c, DYE.ashen, 1.12, 0.3);
+    if (level === 1) return glaze(c, DYE.navy, 0.62, 0.08);
+    return y - head.dy <= pose.head[3] ? glaze(c, DYE.night, 0.58, 0.08) : glaze(c, DYE.bone, 1.4, 0.24);
   });
   const [lx, ly, rx, ry] = shoulders(pose, chest);
-  mantle(pc, lx - 4, ly - 1, rx + 1, ry, level === 1 ? WOLF : SNOW, level === 1 ? 5 : 7, [8, 15], 7);
-  if (level === 2) for (const l of pc.lights) l.r = 32;
+  if (level === 1) mantle(pc, lx - 1, ly - 1, rx - 1, ry - 1, WOLF, 4, [5, 12], 7);
+  else {
+    mantle(pc, lx - 2, ly - 1, rx - 1, ry - 1, SNOW, 5, [6, 13], 7);
+    cloak(pc, lx - 3, rx - 1, ly + 8, pc.h - 8, 3, CLOAK.navy, sway, 17);
+    kindle(pc, [PAD.x + 29, PAD.top + 4, pc.w - 2, PAD.top + 24], '#5aa6c8', 36);
+  }
 };
 
 const POSES: Record<string, Pose> = {
@@ -198,7 +248,7 @@ export function heroFrame(type: DefType, pose: string, sheet: IndexedSheet, leve
   pc.paste(src, PAD.x, PAD.top);
   pc.emissive.paste(src.emissive, PAD.x, PAD.top);
   pc.lights = src.lights.map((l) => ({ ...l, x: l.x + PAD.x, y: l.y + PAD.top }));
-  DRESSERS[type](pc, level, { pose: p, head: track(sheet, frame, p.head), chest: track(sheet, frame, p.chest) });
+  DRESSERS[type](pc, level, { pose: p, head: track(sheet, frame, p.head), chest: track(sheet, frame, p.chest), sway: Math.sin((frame / sheet.frames.length) * Math.PI * 2) * 1.6 });
   selectiveOutline(pc, 0.8);
   wardrobe.set(key, pc);
   return pc;
