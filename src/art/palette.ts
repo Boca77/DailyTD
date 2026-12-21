@@ -1,37 +1,33 @@
-// Painterly, hue-shifted palette. Every ramp runs light -> dark:
-// highlights lean warm (yellow), shadows lean cool (teal / blue / purple).
-
-export const INK = '#141028';
+// One limited, earthy palette for the whole game, sampled from the reference painting
+// (castle on a crag, midday sun). Every ramp runs light -> dark: sunlit tones are warm
+// ochre, and every ramp ends in the same neutral near-black, so shadows join up.
 
 export const C = {
   // foliage
-  leafGreen: ['#d2d676', '#a6b64e', '#7a953c', '#557536', '#385832', '#24402c', '#162b26'],
-  leafTeal: ['#b8f0c8', '#78d0a8', '#46a890', '#2e8080', '#215c66', '#183f4e', '#102838'],
-  leafPine: ['#9cb86c', '#6c9250', '#4a7142', '#315539', '#213f33', '#162d2c', '#0e1f24'],
-  leafDeep: ['#b4c468', '#86a048', '#5f8038', '#426234', '#2c4a30', '#1c352b', '#122424'],
-  leafPurple: ['#f4c0dc', '#d08cbc', '#a8649e', '#7c4a84', '#56366a', '#3a2650', '#241838'],
-  leafAutumn: ['#f6d07a', '#dea04a', '#b8743a', '#8a5030', '#60362a', '#402426', '#28181e'],
-  grass: ['#c2ca66', '#9cb04c', '#789440', '#587a38', '#3e6034', '#2a4830', '#1c342a'],
-  moss: ['#b0bc58', '#849c44', '#5c7a38', '#3e5a34'],
+  leafGreen: ['#a89c3c', '#837c2e', '#62622a', '#454c27', '#2e3625', '#202724', '#14181b'],
+  leafPine: ['#767634', '#56602c', '#3d4a29', '#2a3727', '#1e2925', '#171f21', '#101519'],
+  leafDeep: ['#908a34', '#6c6c2c', '#4e5528', '#384126', '#272f25', '#1c2323', '#13171a'],
+  leafAutumn: ['#d09440', '#a86c30', '#824c28', '#5c3624', '#3e2822', '#281e1f', '#181619'],
+  grass: ['#a0943e', '#7d782f', '#62622a', '#4a4f28', '#363d26', '#272f25', '#1b2122'],
+  moss: ['#8c8434', '#66662b', '#474e28', '#2f3726'],
 
   // ground
-  dirt: ['#ecd6a4', '#d0b284', '#ac8c66', '#856a50', '#5e4a3e', '#3e302e'],
-  cobble: ['#e8e0d0', '#c4bcb0', '#9a9490', '#726e72', '#4e4c58', '#323242'],
+  dirt: ['#dcc096', '#c4a67e', '#a08760', '#7e674d', '#57493b', '#342e2c'],
+  cobble: ['#dcc8a2', '#b59e7b', '#8e7a60', '#665a4b', '#433e3a', '#27272a'],
 
   // building materials
-  stone: ['#eeeaf0', '#c8c4d4', '#a09cb4', '#7a7894', '#575674', '#3a3a56', '#24243c'],
-  stoneWarm: ['#f6e8cc', '#dcc6a4', '#b8a084', '#8e7a6a', '#66564e', '#44383c', '#2a2230'],
+  stone: ['#d8d4c8', '#b4b0a6', '#8c8a86', '#666666', '#46484c', '#2e3035', '#1a1c20'],
+  stoneWarm: ['#e4d0ac', '#c8b08a', '#a28a6c', '#7c6a54', '#575046', '#3a393a', '#222327'],
   /** weathered castle stone and its tiles */
-  castle: ['#f4e8cc', '#d8caac', '#b6a88f', '#918573', '#6c635e', '#4b4650', '#322f3f', '#201e2e'],
-  crag: ['#e4dcc8', '#bdb4a4', '#948c84', '#6e6868', '#4e4a54', '#343342', '#22212f'],
-  roofTile: ['#ffa078', '#e8684a', '#c4412f', '#97302c', '#6c2329', '#451a26', '#2a1220'],
-  bark: ['#d8a878', '#a87650', '#7c5238', '#56382c', '#382420', '#221618'],
-  wood: ['#f0c088', '#c88c58', '#9a643c', '#6e442e', '#4a2c24', '#2c1a1a'],
-  roofTeal: ['#d0fff4', '#8ee8e0', '#50c0c8', '#3090a8', '#226884', '#1a4660', '#122c44'],
-  roofRed: ['#ffc0a0', '#f08068', '#d0504a', '#a03444', '#72243c', '#4a1830', '#2c1024'],
+  castle: ['#e8d2aa', '#cdb38b', '#a88f6e', '#846f54', '#5f5545', '#413f3d', '#2a2b2f', '#191b1f'],
+  crag: ['#dac29c', '#b99f7a', '#957f60', '#6d5f4c', '#49443e', '#2d2e31', '#1a1c20'],
+  roofTile: ['#dc7044', '#b94c30', '#96362a', '#70241e', '#4e1d1c', '#321a1c', '#1c1417'],
+  thatch: ['#d0ac6c', '#a8854e', '#80633c', '#5c4830', '#403428', '#2a2523', '#1a191b'],
+  bark: ['#a88a64', '#7e6448', '#5a4836', '#3e332a', '#292422', '#18181b'],
+  wood: ['#c49a68', '#96704a', '#6c4e36', '#4a382b', '#302723', '#1c1a1c'],
   roofBlue: ['#c8d8ff', '#90a8f8', '#6474d8', '#4650b0', '#323688', '#22245e', '#16163c'],
-  gold: ['#fff8c0', '#ffe070', '#f0b040', '#c07c2c', '#8a5226', '#56321e'],
-  cloth: ['#ffb0a0', '#f06858', '#c83c4c', '#962a44', '#641c36', '#3c1228'],
+  gold: ['#fbe6a0', '#eec05a', '#c8903a', '#94652c', '#644423', '#3a2a1e'],
+  cloth: ['#e0643e', '#ba422c', '#942d24', '#6c201e', '#48191c', '#281417'],
 
   // magic + light
   arcane: ['#ffe8ff', '#f0a8ff', '#c070f0', '#8a48d0', '#5a2ea0', '#381c6c'],
@@ -39,14 +35,14 @@ export const C = {
   fire: ['#ffffe0', '#fff080', '#ffc040', '#ff8030', '#e04828', '#a02428'],
   windowGlow: ['#fff8d0', '#ffe080', '#ffb040', '#e07830'],
 
-  water: ['#d8f4f4', '#98d0dc', '#5ca4c0', '#3c80a4', '#2c6086', '#224668', '#1a324c'],
+  water: ['#cfe0e0', '#8db6cc', '#5c94bf', '#4076a8', '#2f5a84', '#22405e', '#18293c'],
 
   // creatures
   goblin: ['#e0f090', '#b0d468', '#80b04c', '#58883e', '#3c6236', '#26402c', '#18282a'],
   orc: ['#c8d0a0', '#9cac80', '#748a66', '#526650', '#38483e', '#24302e', '#181e22'],
   skin: ['#fff0d8', '#f8cca8', '#e0a080', '#b87464', '#8a5052', '#5c3442', '#3a2232'],
   leather: ['#d8a878', '#b07c56', '#86583e', '#603c30', '#402626', '#28181c'],
-  steel: ['#ffffff', '#dce4f0', '#aab4c8', '#7a84a0', '#535a78', '#363a54', '#22243a'],
+  steel: ['#f0f0e8', '#c8ccc8', '#989ea0', '#6c747a', '#4a5158', '#30353b', '#1c2024'],
   dragon: ['#ffb088', '#f07050', '#d0403c', '#a02838', '#701c34', '#48142c', '#2a0c1e'],
   belly: ['#fff0b0', '#f8d078', '#e0a450', '#b0783c', '#7a4c2c'],
   bone: ['#fffaf0', '#ece0cc', '#cbb89c', '#9a8670', '#685a50'],
@@ -56,7 +52,7 @@ export const C = {
 
 /** Sky gradients per mood: top -> horizon. */
 export const SKY = {
-  day: ['#2c5cac', '#3568b8', '#4177c2', '#5188cc', '#669ad6', '#80aede', '#9cc2e6', '#bcd6ea'],
-  dusk: ['#2c2c64', '#4a3a78', '#7a4a80', '#b05a76', '#d8746a', '#f09a60', '#f8c068', '#fce08a'],
+  day: ['#3f74c5', '#4279c9', '#4279c9', '#4a88cf', '#5a9ad0', '#62a2ce', '#82b2cc', '#a2bfcb'],
+  dusk: ['#38406e', '#4c4c7c', '#6e5880', '#96647a', '#be746c', '#d88e62', '#e6ac6c', '#eec88c'],
   night: ['#060a1e', '#0a1028', '#0e1634', '#121e42', '#18284e', '#20345a', '#2a4264', '#34506c'],
 } as const;

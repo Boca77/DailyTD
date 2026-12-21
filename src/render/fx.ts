@@ -83,7 +83,7 @@ export class Fx {
       for (const pass of [0, 1]) [...l.text].forEach((ch, i) => FONT[ch]?.forEach((bits, row) => {
         for (let b = 0; b < 3; b++) if (bits & (4 >> b)) {
           if (pass) { c.fillStyle = l.color; c.fillRect(x0 + i * 4 + b, y0 + row, 1, 1); }
-          else { c.fillStyle = '#201428'; c.fillRect(x0 + i * 4 + b - 1, y0 + row - 1, 3, 3); }
+          else { c.fillStyle = '#14171b'; c.fillRect(x0 + i * 4 + b - 1, y0 + row - 1, 3, 3); }
         }
       }));
       c.globalAlpha = 1;

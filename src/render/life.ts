@@ -74,7 +74,7 @@ export class Life {
     }
     if ((this.smokeAt -= dt) < 0) {
       this.smokeAt = 190;
-      for (const p of this.chimneys) fx.add(p.x + Math.random() * 2, p.y, 3 + Math.random() * 3, -9 - Math.random() * 4, 2600, ['#d8d4dc', '#c8c4d0', '#b4b0c0'], { size: 3, fade: true });
+      for (const p of this.chimneys) fx.add(p.x + Math.random() * 2, p.y, 3 + Math.random() * 3, -9 - Math.random() * 4, 2600, ['#d5d2c6', '#c0beb6', '#a8a8a4'], { size: 3, fade: true });
     }
     if ((this.leafAt -= dt) < 0 && this.leafy.length) {
       this.leafAt = 420 + Math.random() * 500;
@@ -109,7 +109,7 @@ export class Life {
   drawSheep(c: CanvasRenderingContext2D, s: Sheep, t: number): void {
     const moving = s.wait <= 0;
     const f = moving ? 2 + (Math.floor(t / 170) % 2) : Math.floor((t + s.phase) / 700) % 4 === 0 ? 1 : 0;
-    c.fillStyle = 'rgba(16,12,40,0.28)';
+    c.fillStyle = 'rgba(14,17,20,0.28)';
     c.fillRect(Math.round(s.x - 7), Math.round(s.y - 1), 14, 2);
     c.drawImage(this.art.sheep[f][s.left ? 1 : 0], Math.round(s.x - 10), Math.round(s.y - 14));
   }
@@ -123,7 +123,7 @@ export class Life {
     }
     for (const b of this.birds) {
       const y = b.y + Math.sin((t + b.phase) / 600) * 2;
-      c.fillStyle = 'rgba(16,12,40,0.2)';
+      c.fillStyle = 'rgba(14,17,20,0.2)';
       if (y + 46 > this.groundTop) c.fillRect(Math.round(b.x - 2), Math.round(y + 46), 6, 1);
       c.drawImage(this.art.bird[Math.floor((t + b.phase) / 130) % 4][b.v < 0 ? 1 : 0], Math.round(b.x - 5), Math.round(y));
     }

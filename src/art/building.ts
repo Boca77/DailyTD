@@ -91,19 +91,15 @@ export function coneRoof(pc: PixelCanvas, cx: number, top: number, base: number,
   void seed;
 }
 
-/** Arched window with warm light (glows at night). */
-export function window_(pc: LitCanvas, x: number, y: number, w: number, h: number, glow: Ramp = C.windowGlow, frameRamp: Ramp = C.stone): void {
+/** Arched window: a dark hole by day, warm light inside after sunset. */
+export function window_(pc: LitCanvas, x: number, y: number, w: number, h: number, glow: Ramp = C.windowGlow, frameRamp: Ramp = C.castle): void {
   for (let j = -1; j <= h; j++) for (let i = -1; i <= w; i++) {
-    const corner = j === -1 && (i === -1 || i === w);
-    if (corner) continue;
-    const edge = i === -1 || i === w || j === -1 || j === h;
-    if (edge) pc.set(x + i, y + j, frameRamp[j === h ? 1 : 5]);
+    if (j === -1 && (i === -1 || i === w)) continue;
+    if (i === -1 || i === w || j === -1 || j === h) pc.tint(x + i, y + j, frameRamp[j === h || i === w ? 1 : 4]);
   }
   for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
-    const t = j / h * 0.6 + (i === w - 1 ? 0.2 : 0);
-    pc.glow(x + i, y + j, ditherPick(glow, t, x + i, y + j, 0.6));
+    pc.nightGlow(x + i, y + j, C.castle[j === 0 || i === 0 ? 7 : 6], w >= 3 && i === Math.floor(w / 2) ? glow[3] : ditherPick(glow, (j / h) * 0.6 + (i === w - 1 ? 0.2 : 0), x + i, y + j, 0.6));
   }
-  if (w >= 3) for (let j = 0; j < h; j++) pc.glow(x + Math.floor(w / 2), y + j, glow[3]); // mullion
   pc.light(x + w / 2, y + h / 2, 10 + w * 2, glow[1]);
 }
 
@@ -115,9 +111,9 @@ export function ivy(pc: PixelCanvas, x: number, y: number, len: number, seed: nu
     cx += r() < 0.3 ? (r() < 0.5 ? -1 : 1) : 0;
     const yy = y + k;
     if (pc.get(cx, yy) === null) continue;
-    pc.set(cx, yy, C.leafGreen[4]);
-    if (r() < 0.55) pc.set(cx + (r() < 0.5 ? -1 : 1), yy, C.leafGreen[r() < 0.5 ? 2 : 3]);
-    if (r() < 0.2) pc.set(cx + (r() < 0.5 ? -2 : 2), yy, C.leafGreen[1]);
+    pc.tint(cx, yy, C.leafGreen[5]); pc.tint(cx + 1, yy, C.leafGreen[6]);
+    if (r() < 0.5) pc.tint(cx + (r() < 0.5 ? -1 : 1), yy, C.leafGreen[r() < 0.5 ? 2 : 3]);
+    if (r() < 0.18) pc.tint(cx - 1, yy, C.leafGreen[1]);
   }
 }
 

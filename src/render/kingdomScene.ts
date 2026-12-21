@@ -23,7 +23,7 @@ export type { Mood };
 type Mote = { x: number; y: number; vx: number; vy: number; phase: number };
 type Stand = { y: number; draw: () => void };
 
-const SHADOW = 'rgba(16,12,40,0.38)';
+const SHADOW = 'rgba(14,17,20,0.38)';
 /** Road half width as drawn. The rules use the slimmer Layout.roadHalf. */
 const ROAD_HALF = 14;
 /** Largest enlargement stored in the canvas; beyond it the browser scales the rest. */
@@ -221,10 +221,10 @@ export class KingdomScene {
     const { W, H } = this.cam;
     const cv = document.createElement('canvas');
     cv.width = W; cv.height = H;
-    if (this.mood === 'night') return cv;
+    if (this.mood !== 'dusk') return cv; // midday stays crisp, with no soft overlays
     const g = cv.getContext('2d')!;
     const r = rng(this.game.layout.seed + 8);
-    const col = this.mood === 'dusk' ? '255,170,90' : '255,240,190';
+    const col = '255,170,90';
     for (let k = 0; k < 4; k++) {
       const x = W * (0.2 + r() * 0.9), w = 16 + r() * 30, slant = H * 0.55;
       const grad = g.createLinearGradient(0, 0, 0, H);
@@ -245,7 +245,7 @@ export class KingdomScene {
     cv.width = W * 2; cv.height = h;
     const g = cv.getContext('2d')!;
     const r = rng(this.game.layout.seed + 12);
-    const col = this.mood === 'night' ? '90,120,165' : this.mood === 'dusk' ? '240,190,170' : '222,236,240';
+    const col = this.mood === 'night' ? '90,120,165' : '240,190,170';
     for (let k = 0; k < W / 9; k++) {
       const x = r() * W * 2, y = h / 2 + (r() - 0.5) * 16, rx = 30 + r() * 50;
       for (const wrap of [0, -W * 2, W * 2]) {
@@ -266,8 +266,8 @@ export class KingdomScene {
     cv.width = W; cv.height = H;
     const g = cv.getContext('2d')!;
     const grad = g.createRadialGradient(W / 2, H * 0.5, Math.min(W, H) * 0.45, W / 2, H * 0.5, Math.hypot(W, H) * 0.6);
-    grad.addColorStop(0, 'rgba(10,8,28,0)');
-    grad.addColorStop(1, this.mood === 'night' ? 'rgba(4,4,16,0.6)' : 'rgba(16,12,36,0.34)');
+    grad.addColorStop(0, 'rgba(14,17,20,0)');
+    grad.addColorStop(1, this.mood === 'night' ? 'rgba(6,8,16,0.42)' : 'rgba(14,17,20,0.24)');
     g.fillStyle = grad;
     g.fillRect(0, 0, W, H);
     return cv;
@@ -402,7 +402,7 @@ export class KingdomScene {
       stands.push({ y: p.y, draw: () => this.drawDefender(d, p, t, glows, lights) });
     }
     for (const e of g.enemies) {
-      if (e.flying) { pixelEllipse(c, this.at(e).x, this.at(e).y, 36, 7, 'rgba(16,12,40,0.28)'); continue; }
+      if (e.flying) { pixelEllipse(c, this.at(e).x, this.at(e).y, 36, 7, 'rgba(14,17,20,0.28)'); continue; }
       const p = this.at(e);
       stands.push({ y: p.y, draw: () => this.drawEnemy(e, p, t, glows, lights) });
     }
@@ -540,9 +540,9 @@ export class KingdomScene {
     const c = this.c, k = Math.max(0, e.hp / e.maxHp);
     const w = e.type === 'dragon' ? 64 : e.type === 'cyclops' ? 30 : e.type === 'orc' ? 22 : 16;
     const x = Math.round(p.x - w / 2), y = Math.round(p.y - this.climb(e) - this.art.anims.get(e.type)!.anchorY - 5);
-    const [lit, base] = k > 0.6 ? ['#b8e070', '#6aa03c'] : k > 0.3 ? ['#ffe070', '#d08c2c'] : ['#ff9070', '#c83c30'];
-    c.fillStyle = '#17112a'; c.fillRect(x - 1, y - 1, w + 2, 5);
-    c.fillStyle = '#4a3a48'; c.fillRect(x, y, w, 3);
+    const [lit, base] = k > 0.6 ? ['#c2d468', '#7c9c38'] : k > 0.3 ? ['#eec05a', '#b07830'] : ['#e0643e', '#96342a'];
+    c.fillStyle = '#14171b'; c.fillRect(x - 1, y - 1, w + 2, 5);
+    c.fillStyle = '#3f3d3a'; c.fillRect(x, y, w, 3);
     const fill = Math.max(1, Math.round(w * k));
     c.fillStyle = base; c.fillRect(x, y, fill, 3);
     c.fillStyle = lit; c.fillRect(x, y, fill, 1);
@@ -634,10 +634,10 @@ export class KingdomScene {
     const torch = mood === 'night' && this.torch && this.cursor ? this.captureTorch(t) : null;
     if (mood !== 'day') {
       c.globalCompositeOperation = 'multiply';
-      c.fillStyle = mood === 'night' ? '#6b78b6' : '#f4bc94';
+      c.fillStyle = mood === 'night' ? '#8490c2' : '#f4bc94';
       c.fillRect(0, 0, W, H);
     }
-    if (mood !== 'night') {
+    if (mood === 'dusk') {
       c.globalCompositeOperation = 'screen';
       c.globalAlpha = 0.75 + Math.sin(t / 2400) * 0.2;
       c.drawImage(this.shaftImg, 0, 0);
@@ -645,8 +645,10 @@ export class KingdomScene {
     }
     c.globalCompositeOperation = 'source-over';
     const off = (t / 120) % (W * 2), fogY = this.groundTop - 24;
-    c.drawImage(this.fogImg, -off, fogY);
-    c.drawImage(this.fogImg, W * 2 - off, fogY);
+    if (mood !== 'day') {
+      c.drawImage(this.fogImg, -off, fogY);
+      c.drawImage(this.fogImg, W * 2 - off, fogY);
+    }
     if (torch) c.drawImage(this.torchBuf, torch.x - TORCH_R, torch.y - TORCH_R); // the un-darkened, warm-tinted map
     if (mood !== 'day') {
       for (const gq of glows) c.drawImage(gq.img, gq.x, gq.y);

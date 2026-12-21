@@ -8,7 +8,7 @@ const thatch = (x: number, y: number, x0: number, x1: number) =>
   0.2 + ((x - x0) / (x1 - x0)) * 0.36 + ((x * 3 + y) % 5 === 0 ? 0.14 : 0) + (y % 5 === 4 ? 0.12 : 0);
 
 /** Timber-framed cottage. Doorstep at the bottom centre; smoke leaves from `chimney`. */
-export function cottage(seed: number, roof: Ramp = C.roofRed): LitCanvas {
+export function cottage(seed: number, roof: Ramp = C.roofTile): LitCanvas {
   const pc = new LitCanvas(62, 58);
   const L = 9, R = 53, T = 30, B = 55;
   // chimney behind the roof
@@ -16,7 +16,7 @@ export function cottage(seed: number, roof: Ramp = C.roofRed): LitCanvas {
   pc.rect(41, 3, 9, 2, C.cobble[1]);
   // plaster walls with a stone footing
   for (let y = T; y < B; y++) for (let x = L; x < R; x++) {
-    pc.set(x, y, ditherPick(C.stoneWarm, 0.04 + ((x - L) / (R - L)) * 0.2 + (y < T + 4 ? 0.3 : 0), x, y, 0.3));
+    pc.set(x, y, ditherPick(C.stoneWarm, 0.1 + ((x - L) / (R - L)) * 0.42 + (y < T + 5 ? 0.36 : 0) + ((x * 7 + y * 11) % 13 === 0 ? 0.14 : 0), x, y, 0.5));
   }
   bricks(pc, L, B - 5, R - L, 5, C.cobble, (x) => 0.3 + ((x - L) / (R - L)) * 0.25, seed + 1, { bw: 5 });
   // timber frame
@@ -32,7 +32,7 @@ export function cottage(seed: number, roof: Ramp = C.roofRed): LitCanvas {
   // steep roof with a sagging ridge and thick eaves
   shadedPoly(pc, [[3, T + 4], [59, T + 4], [49, 9], [13, 9]], roof, (x, y) => {
     const row = Math.floor(y / 4);
-    return 0.2 + ((x - 3) / 56) * 0.34 + (y % 4 === 3 ? 0.17 : ((x + (row % 2) * 2) & 3) === 0 ? 0.08 : 0) + (y > T + 1 ? 0.16 : 0);
+    return 0.18 + ((x - 3) / 56) * 0.5 + (y % 4 === 3 ? 0.2 : ((x * 5 + row * 7) % 6) === 0 ? 0.16 : (x * 3 + row * 5) % 7 === 0 ? -0.12 : 0) + (y > T + 1 ? 0.16 : 0);
   }, 0.25);
   pc.rect(13, 8, 36, 2, roof[1]);
   selectiveOutline(pc, 0.6);
@@ -46,7 +46,7 @@ export function windmill(): LitCanvas {
   const cx = 23;
   for (let y = 24; y < 72; y++) {
     const hw = 9 + ((y - 24) / 48) * 6;
-    const sh = cylT(cx, hw, 0.06, 0.36);
+    const sh = cylT(cx, hw, 0.12, 0.6);
     for (let x = Math.floor(cx - hw); x < Math.ceil(cx + hw); x++) {
       const stone = y > 58;
       const mortar = stone && (y % 4 === 3 || (x + (Math.floor(y / 4) % 2) * 3) % 6 === 0);
@@ -75,7 +75,7 @@ export function sails(frame: number): LitCanvas {
     for (let d = 7; d < 31; d += 0.5) for (let w = 0.8; w < 7.5; w += 0.5) {
       const rib = Math.floor(d) % 5 === 0 || w > 6.8;
       const x = c + 0.5 + ux * d + vx * w, y = c + 0.5 + uy * d + vy * w;
-      pc.set(x, y, rib ? C.wood[2] : C.bone[k % 2 ? 1 : 0]);
+      pc.set(x, y, rib ? C.wood[2] : C.bone[k % 2 ? 2 : 1]);
     }
     pc.line(c, c, c + ux * 31, c + uy * 31, C.wood[4]);
   }
@@ -92,7 +92,7 @@ export function lantern(): LitCanvas {
   pc.rect(3, 4, 7, 1, C.wood[3]); pc.set(5, 6, C.wood[4]); pc.set(6, 5, C.wood[4]);
   pc.set(9, 5, C.steel[4]);
   pc.rect(7, 6, 5, 1, C.steel[4]);
-  pc.glowRect(8, 7, 3, 4, C.windowGlow[1]); pc.glow(9, 8, C.windowGlow[0]); pc.glow(9, 9, C.windowGlow[0]);
+  pc.glowRect(8, 7, 3, 4, C.windowGlow[2]); pc.glow(9, 8, C.windowGlow[0]); pc.glow(9, 9, C.windowGlow[0]);
   pc.rect(7, 11, 5, 1, C.steel[4]);
   pc.light(9, 9, 34, C.windowGlow[2]);
   selectiveOutline(pc, 0.6);
@@ -116,7 +116,7 @@ export function haystack(): LitCanvas {
 
 export function stump(): LitCanvas {
   const pc = new LitCanvas(18, 13);
-  pc.poly([[4, 4], [14, 4], [16, 12], [2, 12]], (x, y) => ditherPick(C.bark, 0.2 + (x - 3) * 0.045 + (x % 3 === 0 ? 0.12 : 0), x, y, 0.3));
+  pc.poly([[4, 4], [14, 4], [16, 12], [2, 12]], (x, y) => ditherPick(C.bark, 0.2 + (x - 3) * 0.045 + (x % 3 === 0 ? 0.16 : 0) + (x > 11 ? 0.16 : 0), x, y, 0.4));
   pc.ellipse(9, 4, 5.5, 2.8, C.wood[1]); pc.ellipse(9, 4, 3.4, 1.7, C.wood[2]); pc.ellipse(9, 4, 1.6, 0.9, C.wood[0]);
   pc.set(3, 10, C.moss[1]); pc.set(4, 11, C.moss[2]); pc.set(5, 10, C.moss[0]);
   selectiveOutline(pc, 0.55);
@@ -148,8 +148,8 @@ export function sheep(frame: number): LitCanvas {
   const pc = new LitCanvas(20, 15);
   const graze = frame < 2, step = frame % 2;
   for (const [x, up] of [[5, step], [8, 1 - step], [12, step], [14, 1 - step]]) pc.rect(x, 10, 1, graze ? 4 : 4 - up, C.stone[6]);
-  blob(pc, 9.5, 6.5, 6.8, 4.8, ['#ffffff', '#f4eee4', '#d8d0d0', '#aca4b8'], -0.16, 0.2);
-  for (const [x, y] of [[6, 4], [10, 3], [8, 6], [12, 6], [5, 7]]) { pc.set(x, y, '#ffffff'); pc.set(x + 1, y + 1, '#c8c0c8'); }
+  blob(pc, 9.5, 6.5, 6.8, 4.8, ['#f0e6d0', '#d4c6ac', '#a89a84', '#6a6256'], -0.04, 0.2);
+  for (const [x, y] of [[6, 4], [10, 3], [8, 6], [12, 6], [5, 7]]) { pc.set(x, y, '#f0e6d0'); pc.set(x + 1, y + 1, '#9c8e7a'); }
   const hy = graze ? 9 + step : 4;
   pc.rect(15, hy, 3, 4, C.stone[5]); pc.set(18, hy + 2, C.stone[5]); pc.set(17, hy + 1, C.white); pc.set(14, hy, C.stone[4]);
   selectiveOutline(pc, 0.6);
@@ -160,9 +160,9 @@ export function sheep(frame: number): LitCanvas {
 export function duck(frame: number): LitCanvas {
   const pc = new LitCanvas(13, 11);
   const b = frame % 2;
-  pc.ellipse(5.5, 7 + b * 0.4, 4.6, 2.6, (nx, ny) => (ny > 0.35 ? '#cfc6c0' : nx < -0.3 ? '#ece6de' : C.white));
-  pc.ellipse(9, 3.6 + b * 0.4, 2.1, 2.1, '#2f7a50');
-  pc.set(8, 2 + b, '#5cb07a'); pc.set(9, 3 + b, '#101018');
+  pc.ellipse(5.5, 7 + b * 0.4, 4.6, 2.6, (nx, ny) => (ny > 0.35 ? '#a89c88' : nx < -0.3 ? '#d4c8b0' : '#ece0c8'));
+  pc.ellipse(9, 3.6 + b * 0.4, 2.1, 2.1, '#2c5a3e');
+  pc.set(8, 2 + b, '#4a8a58'); pc.set(9, 3 + b, '#101018');
   pc.rect(11, 4 + b, 2, 1, C.gold[2]);
   pc.rect(3, 6 + b, 4, 1, C.wood[1]);
   selectiveOutline(pc, 0.55);
@@ -173,7 +173,7 @@ export function duck(frame: number): LitCanvas {
 export function bird(frame: number): LitCanvas {
   const pc = new LitCanvas(11, 7);
   const lift = [2, 0, -2, 0][frame % 4];
-  const c = '#2c2a48';
+  const c = '#20242a';
   pc.rect(4, 3, 4, 1, c); pc.set(8, 3, C.gold[2]);
   for (let k = 1; k <= 3; k++) { pc.set(5 - k * 0.4, 3 - Math.round((lift * k) / 3), c); pc.set(6 + k * 0.5, 3 - Math.round((lift * k) / 3), shadeOf(c, 0.2)); }
   pc.set(3, 3, c);

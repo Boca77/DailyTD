@@ -17,7 +17,9 @@ A daily tower defense game in isometric pixel art. Every day there is one new si
 
 | Element | Direction |
 |---|---|
-| Reference | Painterly 16-bit fantasy: weathered stone, red tile roofs, olive grass, dark pines, rocky crags, billowing clouds over snowy mountains |
+| Reference | Painterly 16-bit fantasy: weathered stone, red tile roofs, olive grass, dark pines, rocky crags, billowing clouds over blue mountains |
+| Colour rules | One earthy palette (`src/art/palette.ts`) sampled from the reference. Hard sun from the upper left, warm ochre lights, and every shadow falls to the same near-black ink. Saturated colour is kept for roofs, flags, water and magic. Imported characters and the menus are graded to match |
+| Texture | Clusters, not smooth gradients: leaf sprigs over dark hollows, rubble masonry with pitted joints, upright rock slabs |
 | Projection | 3/4 top-down pixel art (2.5D), fixed camera. The map is a fixed 360×640 world, so every screen gets the same layout. Wide screens show it turned a quarter turn (enemies march left to right, castle on the right) so everything is drawn 2–3× larger; distances and rules are identical |
 | Pixel scale | Art drawn at 1x, enlarged by a whole number, then fitted to the screen exactly, so the battlefield always fills the page |
 | Depth tricks | Tall towers, drop shadows, raised road and plots, parallax clouds, sorting by y position |

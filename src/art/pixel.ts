@@ -214,10 +214,30 @@ export function rng(seed: number): () => number {
 
 // ------------------------------------------------------------------ v2 helpers
 
-/** 4x4 Bayer matrix, values in [0, 1). Used for ordered dithering. */
-const BAYER4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => v / 16);
-export function bayer(x: number, y: number): number {
-  return BAYER4[((y & 3) << 2) | (x & 3)];
+/**
+ * Blue-noise threshold tile, values in [0, 1): evenly spread but without a visible
+ * grid, so blended tones look like hand-placed grain instead of a printed pattern.
+ */
+const GRAIN = 32;
+const grainTile = (() => {
+  const n = GRAIN * GRAIN, energy = new Float32Array(n), out = new Float32Array(n);
+  let a = 9;
+  for (let i = 0; i < n; i++) { a = (a * 16807) % 2147483647; energy[i] = (a / 2147483647) * 0.01; }
+  const R = 5, kernel: [number, number, number][] = [];
+  for (let y = -R; y <= R; y++) for (let x = -R; x <= R; x++) kernel.push([x, y, Math.exp(-(x * x + y * y) / 3.6)]);
+  for (let rank = 0; rank < n; rank++) {
+    // the emptiest pixel gets the next threshold
+    let best = 0, low = Infinity;
+    for (let i = 0; i < n; i++) if (energy[i] < low) { low = energy[i]; best = i; }
+    out[best] = rank / n;
+    const bx = best % GRAIN, by = Math.floor(best / GRAIN);
+    for (const [x, y, w] of kernel) energy[((by + y + GRAIN) % GRAIN) * GRAIN + ((bx + x + GRAIN) % GRAIN)] += w;
+    energy[best] = Infinity;
+  }
+  return out;
+})();
+export function grain(x: number, y: number): number {
+  return grainTile[(y & (GRAIN - 1)) * GRAIN + (x & (GRAIN - 1))];
 }
 
 /**
@@ -226,7 +246,7 @@ export function bayer(x: number, y: number): number {
  */
 export function ditherPick(ramp: Ramp, t: number, x: number, y: number, strength = 1): string {
   const n = ramp.length;
-  const v = Math.max(0, Math.min(1, t)) * (n - 1) + (bayer(x, y) - 0.5) * strength;
+  const v = Math.max(0, Math.min(1, t)) * (n - 1) + (grain(x, y) - 0.5) * strength;
   return ramp[Math.max(0, Math.min(n - 1, Math.round(v)))];
 }
 
@@ -253,6 +273,9 @@ export function fbm(noise: (x: number, y: number) => number, x: number, y: numbe
   return sum / norm;
 }
 
+/** Deepest shadow: neutral, very slightly blue. */
+export const INK = '#14171b';
+
 /** Mix two hex colours (t = 0 -> a, 1 -> b). */
 export function mix(a: string, b: string, t: number): string {
   const [r1, g1, b1] = hexToRgba(a);
@@ -261,9 +284,9 @@ export function mix(a: string, b: string, t: number): string {
   return `#${h(r1 + (r2 - r1) * t)}${h(g1 + (g2 - g1) * t)}${h(b1 + (b2 - b1) * t)}`;
 }
 
-/** Darken toward a cool purple-blue, the way painters shade (hue-shifted). */
+/** Darken toward the cool near-black that all shadows in the game fall into. */
 export function shadeOf(c: string, t = 0.5): string {
-  return mix(c, '#141028', t);
+  return mix(c, INK, t);
 }
 
 /**
@@ -295,6 +318,11 @@ export class LitCanvas extends PixelCanvas {
   glow(x: number, y: number, c: string): void {
     this.set(x, y, c);
     this.emissive.set(x, y, c);
+  }
+  /** A pixel that shows `day` in daylight and lights up as `night` after sunset. */
+  nightGlow(x: number, y: number, day: string, night: string): void {
+    this.set(x, y, day);
+    this.emissive.set(x, y, night);
   }
   glowRect(x: number, y: number, w: number, h: number, c: string): void {
     for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) this.glow(x + i, y + j, c);

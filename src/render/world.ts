@@ -60,11 +60,13 @@ export function buildScenery(): Scenery {
       art('pine', 'leafPine', 1, 0.8), art('pine', 'leafPine', 2, 1), art('pine', 'leafPine', 3, 1.18),
       art('oak', 'leafDeep', 4, 0.9), art('oak', 'leafDeep', 5, 1.05), art('oak', 'leafGreen', 6, 0.95), art('oak', 'leafGreen', 7, 0.8),
       art('tall', 'leafGreen', 8, 0.9), art('tall', 'leafDeep', 9, 1), art('oak', 'leafAutumn', 10, 0.85), art('tall', 'leafAutumn', 11, 0.85),
+      // young trees fill the gaps the big ones cannot
+      art('pine', 'leafPine', 16, 0.5), art('pine', 'leafPine', 17, 0.62), art('oak', 'leafGreen', 18, 0.55), art('oak', 'leafDeep', 19, 0.65), art('tall', 'leafGreen', 20, 0.6),
       art('bush', 'leafDeep', 12, 0.9), art('bush', 'leafGreen', 13, 1.1), art('bush', 'leafPine', 14, 0.8), art('bush', 'leafAutumn', 15, 0.8),
     ],
     far: [art('pine', 'leafPine', 21, 0.42), art('pine', 'leafPine', 22, 0.5), art('oak', 'leafDeep', 23, 0.42), art('pine', 'leafPine', 24, 0.6)],
     rocks: [rock(1), rock(2, 1.4), rock(3, 0.8), rock(4, 2.1), rock(5, 1.7)].map(toImage),
-    cottages: [lit(cottage(1, C.roofTile)), lit(cottage(2, C.roofBlue))],
+    cottages: [lit(cottage(1, C.roofTile)), lit(cottage(2, C.thatch))],
     windmill: lit(windmill()), lantern: lit(lantern()),
     fence: toImage(fence(3)), haystack: toImage(haystack()), stump: toImage(stump()), log: toImage(log()),
     reeds: [1, 2, 3].map((s) => toImage(reeds(s))),
@@ -155,23 +157,26 @@ export function plantWorld(s: Site, art: Scenery): World {
   // --- groves with open meadow between them
   const grove = makeNoise(s.seed + 3), species = makeNoise(s.seed + 17);
   const trees: Pt[] = [];
-  const cell = 21;
+  const cell = 17;
   for (let gy = groundTop + 4; gy < H + 46; gy += cell * 0.8) for (let gx = -8; gx < W + 16; gx += cell) {
     const x = Math.round(gx + (r() - 0.5) * cell), y = Math.round(gy + (r() - 0.5) * cell * 0.7);
     const g = fbm(grove, x / 85, y / 70, 2);
     const rim = Math.max(0, 1 - Math.min(x, W - x) / 40) * 0.12;
     const roll = r(), pickRoll = r();
-    const inGrove = g + rim > 0.515;
-    if (roll > (inGrove ? 0.62 : 0.07)) continue;
-    const bushy = r() < (inGrove ? 0.22 : 0.5);
+    const inGrove = g + rim > 0.47;
+    if (roll > (inGrove ? 0.8 : 0.34)) continue;
+    const bushy = r() < (inGrove ? 0.16 : 0.3);
     const sp = species(x / 60, y / 50);
     const pool = art.trees.filter((t) =>
       bushy ? t.kind === 'bush' && (t.leaf !== 'leafAutumn' || pickRoll < 0.15)
-        : t.kind !== 'bush' && (pickRoll < 0.07 ? t.leaf === 'leafAutumn' : t.leaf !== 'leafAutumn' && (sp < 0.52 ? t.kind === 'pine' : t.kind !== 'pine')));
-    const t = pool[Math.floor(r() * pool.length)];
-    if (trees.some((q) => Math.hypot(q.x - x, (q.y - y) * 1.5) < (bushy ? 13 : 20))) continue;
-    const b = { x: x - t.w * 0.42, y: y - t.h * 0.95, w: t.w * 0.84, h: t.h };
-    if (!roadClear(b, 2) || taken.some((q) => hits(b, q)) || bodies.some((q) => hits(b, q))) continue;
+        : t.kind !== 'bush' && (pickRoll < 0.03 ? t.leaf === 'leafAutumn' : t.leaf !== 'leafAutumn' && (sp < 0.52 ? t.kind === 'pine' : t.kind !== 'pine')));
+    // a full-grown tree if it fits, otherwise the tallest young one that does
+    const box = (t: TreeArt): Rect => ({ x: x - t.w * 0.42, y: y - t.h * 0.95, w: t.w * 0.84, h: t.h });
+    const fits = (t: TreeArt) => { const b = box(t); return roadClear(b, 2) && !taken.some((q) => hits(b, q)) && !bodies.some((q) => hits(b, q)); };
+    const first = pool[Math.floor(r() * pool.length)];
+    const t = fits(first) ? first : pool.filter((q) => q.h < first.h).sort((a, b) => b.h - a.h).find(fits);
+    if (!t || trees.some((q) => Math.hypot(q.x - x, (q.y - y) * 1.5) < (bushy ? 12 : 8 + t.w * 0.22))) continue;
+    const b = box(t);
     if (x > castleBox.x - 8 && x < castleBox.x + castleBox.w + 8 && y > castleBox.y && y - t.h < castleBox.y + castleBox.h) continue;
     if (pondAt(ponds, x, y, 0) < 1.9 || ponds.some((q) => hits(b, { x: q.x - q.rx, y: q.y - q.ry, w: q.rx * 2, h: q.ry * 2 }))) continue;
     trees.push({ x, y });
@@ -179,14 +184,14 @@ export function plantWorld(s: Site, art: Scenery): World {
     shadows.push({ x: x + t.w * 0.12, y: y + 1, rx: t.w * 0.46, ry: t.w * 0.17 });
   }
   // a thin, hazy tree line on the horizon
-  for (let x = -4; x < W + 8; x += 9 + r() * 22) {
-    if (fbm(grove, x / 40 + 50, 3, 2) < 0.42) continue;
+  for (let x = -4; x < W + 8; x += 6 + r() * 13) {
+    if (fbm(grove, x / 40 + 50, 3, 2) < 0.36) continue;
     const t = art.far[Math.floor(r() * art.far.length)];
     props.push({ x: Math.round(x), y: Math.round(groundTop + r() * 5), imgs: [t.imgs[1]], phase: 0, kind: 'tree' });
   }
 
   // --- rocks and flower meadows in what is left
-  for (let k = 0; k < Math.round((W * H) / 11000); k++) {
+  for (let k = 0; k < Math.round((W * H) / 6500); k++) {
     const img = art.rocks[Math.floor(r() * art.rocks.length)];
     const p = { x: Math.round(r() * W), y: Math.round(groundTop + 20 + r() * (H - groundTop - 20)) };
     const b = { x: p.x - img.width / 2, y: p.y - img.height, w: img.width, h: img.height };

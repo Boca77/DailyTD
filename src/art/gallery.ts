@@ -13,13 +13,13 @@ export const GALLERY: Record<string, () => PixelCanvas[]> = {
   enemies: () => [goblin(0), goblin(1), orc(0), orc(1), cyclops(0), cyclops(1), dragon(0), dragon(1), dragon(2), fireball()],
   defenders: () => [archer(0), archer(2), archer(0, true), archer(1, true), mage(0), mage(2), mage(0, true), mage(1, true), iceWizard(0), iceWizard(2), iceWizard(0, true), iceWizard(1, true), arrow(), magicBolt(), iceShard()],
   props: () => [
-    cottage(1), cottage(2, C.roofBlue), windmill(), sails(0), sails(5), lantern(), fence(), haystack(), stump(), log(), reeds(1),
+    cottage(1), cottage(2, C.thatch), windmill(), sails(0), sails(5), lantern(), fence(), haystack(), stump(), log(), reeds(1),
     sheep(0), sheep(1), sheep(2), sheep(3), duck(0), duck(1), bird(0), bird(1), bird(2), butterfly(0, C.gold), butterfly(1, C.arcane), lilyPad(),
   ],
   foliage: () => [
-    tree('oak', C.leafGreen, 1), tree('oak', C.leafTeal, 2), tree('oak', C.leafPurple, 3), tree('oak', C.leafAutumn, 4),
-    tree('tall', C.leafGreen, 5), tree('pine', C.leafTeal, 6), tree('pine', C.leafGreen, 7),
-    tree('bush', C.leafGreen, 8), tree('bush', C.leafPurple, 9), tree('bush', C.leafAutumn, 10),
+    tree('oak', C.leafGreen, 1), tree('oak', C.leafDeep, 2), tree('oak', C.leafPine, 3), tree('oak', C.leafAutumn, 4),
+    tree('tall', C.leafGreen, 5), tree('pine', C.leafPine, 6), tree('pine', C.leafGreen, 7),
+    tree('bush', C.leafGreen, 8), tree('bush', C.leafDeep, 9), tree('bush', C.leafAutumn, 10),
     rock(11), rock(12, 1.4), grassTuft(13), grassTuft(14), flower(15), flower(16), mushroom(17),
   ],
 };

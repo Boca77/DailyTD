@@ -1,9 +1,9 @@
-// Paints the ground once per layout: textured grass with dappled light,
-// a worn dirt road with ruts and pebbles, defender spots, contact shadows
-// under trees, ponds, and small props (tufts, flowers, mushrooms).
-import { bayer, fbm, hexToRgba, makeNoise, rng, type PixelCanvas, type Ramp } from '../art/pixel';
+// Paints the ground once per layout: sunlit olive grass broken up by dark scrub,
+// a track of sun-bleached rubble, defender spots, contact shadows under trees,
+// ponds, and small props (tufts, flowers, mushrooms).
+import { PixelCanvas, fbm, grain, hexToRgba, makeNoise, rng, type Ramp } from '../art/pixel';
 import { C } from '../art/palette';
-import { flower, grassTuft, mushroom } from '../art/foliage';
+import { flower, grassTuft, leafMass, mushroom } from '../art/foliage';
 import type { Pt } from '../game/layout';
 
 type RGB = [number, number, number];
@@ -35,9 +35,25 @@ export function paintTerrain(inp: TerrainInput, dist: Float32Array): ImageData {
 
   const put = (i: number, ramp: RGB[], t: number, x: number, y: number) => {
     const n = ramp.length;
-    const v = Math.max(0, Math.min(1, t)) * (n - 1) + (bayer(x, y) - 0.5) * 0.4;
+    const v = Math.max(0, Math.min(1, t)) * (n - 1) + (grain(x, y) - 0.5) * 0.3;
     const c = ramp[Math.max(0, Math.min(n - 1, Math.round(v)))];
     data[i * 4] = c[0]; data[i * 4 + 1] = c[1]; data[i * 4 + 2] = c[2]; data[i * 4 + 3] = 255;
+  };
+
+  /** Rubble: loose stones with a lit upper left and dark gaps. Returns an offset in tone. */
+  const rubble = (x: number, y: number): number => {
+    const SW = 4.4, SH = 3, gj = Math.floor(y / SH);
+    let d1 = 9, d2 = 9, bx = 0, by = 0, tone = 0;
+    for (let j = gj - 1; j <= gj + 1; j++) {
+      const lx = x / SW + (j & 1 ? 0.5 : 0), gi = Math.floor(lx);
+      for (let i = gi - 1; i <= gi + 1; i++) {
+        const cx = i + 0.5 + (n1(i * 5.3, j * 3.7) - 0.5) * 0.9, cy = j + 0.5 + (n2(i * 4.1, j * 6.3) - 0.5) * 0.9;
+        const d = Math.hypot(lx - cx, y / SH - cy);
+        if (d < d1) { d2 = d1; d1 = d; bx = lx - cx; by = y / SH - cy; tone = n3(i * 7.7, j * 2.9); } else if (d < d2) d2 = d;
+      }
+    }
+    if (d2 - d1 < 0.14) return tone > 0.55 ? 0.34 : 0.12;
+    return (tone - 0.5) * 0.44 + (bx + by) * 0.2;
   };
 
   // shadow mask
@@ -47,7 +63,7 @@ export function paintTerrain(inp: TerrainInput, dist: Float32Array): ImageData {
       if (x < 0 || y < 0 || x >= W || y >= H) continue;
       const nx = (x + 0.5 - s.x) / s.rx, ny = (y + 0.5 - s.y) / s.ry;
       const d = nx * nx + ny * ny;
-      if (d <= 1) shade[y * W + x] = Math.max(shade[y * W + x], d < 0.6 ? 0.28 : 0.16);
+      if (d <= 1) shade[y * W + x] = Math.max(shade[y * W + x], d < 0.6 ? 0.38 : 0.24);
     }
   }
 
@@ -75,23 +91,21 @@ export function paintTerrain(inp: TerrainInput, dist: Float32Array): ImageData {
         continue;
       }
       if (d < roadHalf + edgeNoise) {
-        let t = 0.3 + (low - 0.5) * 0.4 + (patch - 0.5) * 0.14 + shade[i];
         const rim = roadHalf + edgeNoise - d;
-        if (rim < 2) t += 0.2; // worn edge
+        // paving gets paler and tighter towards the gate
+        const paved = Math.max(0, 1 - Math.hypot(x - inp.gate.x, y - inp.gate.y) / 105);
+        let t = 0.36 - paved * 0.08 + (low - 0.5) * 0.4 + (patch - 0.5) * 0.12 + (paved > 0.6 ? 0 : shade[i]); // the castle's own shadow stops at its path
+        const bare = n3(x / 9 + 40, y / 7); // trodden earth shows between the stones
+        t += rubble(x, y) * (bare > 0.6 ? 0.35 : 1);
+        if (rim < 2) t += 0.22; // worn edge
         const rut = Math.abs(d - roadHalf * 0.45);
-        if (rut < 1.1 && n3(x * 0.4, y * 0.4) > 0.3) t += 0.14;
-        // paving stones thin out with distance from the gate
-        const paved = 1 - Math.hypot(x - inp.gate.x, y - inp.gate.y) / 105;
-        const sx = x + (Math.floor(y / 5) % 2) * 4, joint = y % 5 === 4 || sx % 8 === 7;
-        const slab = n1(Math.floor(sx / 8) * 3.7, Math.floor(y / 5) * 5.3);
-        if (paved > 0 && slab < paved * 1.5 && rim > 1.5) put(i, cobble, 0.26 + slab * 0.16 + (joint ? 0.32 : y % 5 === 0 ? -0.08 : 0) + shade[i], x, y);
-        else if (n1(x * 0.7 + 200, y * 0.9) > 0.83) put(i, cobble, t - 0.02, x, y);
-        else put(i, dirt, t, x, y);
+        if (rut < 1.1 && n3(x * 0.4, y * 0.4) > 0.3) t += 0.1;
+        put(i, dirt, t, x, y);
       } else {
-        let t = 0.44 + (low - 0.5) * 0.5 + (patch > 0.62 ? -0.09 : patch < 0.3 ? 0.08 : 0) + edge + shade[i] - far;
-        if (d < roadHalf + edgeNoise + 3) t += 0.16; // grass shadowed by the road bank
+        let t = 0.36 + (low - 0.5) * 0.75 + (patch > 0.6 ? -0.08 : patch < 0.32 ? 0.12 : 0) + edge + shade[i] - far;
+        if (d < roadHalf + edgeNoise + 2.5) t += 0.26; // grass shadowed by the road bank
         const blade = n3(x * 0.9, y * 0.55);
-        if (blade > 0.74) t -= 0.11; else if (blade < 0.22) t += 0.1;
+        if (blade > 0.72) t -= 0.13; else if (blade < 0.26) t += 0.15;
         put(i, grass, t, x, y);
       }
     }
@@ -105,11 +119,13 @@ export function paintTerrain(inp: TerrainInput, dist: Float32Array): ImageData {
       const nx = (x + 0.5 - s.x) / rx, ny = (y + 0.5 - s.y) / ry;
       const r2 = nx * nx + ny * ny;
       const i = y * W + x;
-      if (r2 <= 0.62) put(i, dirt, 0.3 + ny * 0.1 + (n3(x, y) - 0.5) * 0.2, x, y);
+      if (r2 <= 0.56) put(i, dirt, 0.36 + ny * 0.12 + (n3(x, y) - 0.5) * 0.35, x, y);
+      else if (r2 <= 0.66) put(i, dirt, 0.85, x, y);
       else if (r2 <= 1) {
-        const stone = Math.floor((Math.atan2(ny, nx) + Math.PI) / (Math.PI / 7)) % 2;
-        put(i, cobble, (ny < 0 ? 0.15 : 0.35) + stone * 0.12 + (r2 > 0.9 ? 0.15 : 0), x, y);
-      } else if (r2 <= 1.35 && ny > 0) put(i, grass, 0.75, x, y); // contact shadow below the ring
+        // chunky stones with dark gaps
+        const a = ((Math.atan2(ny, nx) + Math.PI) / (Math.PI * 2)) * 13, gap = a % 1 < 0.16;
+        put(i, cobble, gap ? 0.86 : (ny < 0 ? 0.12 : 0.3) + (Math.floor(a) % 3) * 0.08 + (a % 1) * 0.2 + (r2 > 0.92 ? 0.16 : 0), x, y);
+      } else if (r2 <= 1.4) put(i, grass, ny > -0.2 ? 0.95 : 0.7, x, y); // seated in shade
     }
   }
 
@@ -128,9 +144,26 @@ export function paintTerrain(inp: TerrainInput, dist: Float32Array): ImageData {
   };
   const tufts = Array.from({ length: 8 }, (_, i) => grassTuft(i + seed));
   const darkTufts = Array.from({ length: 4 }, (_, i) => grassTuft(i + seed + 50, C.leafPine));
+  // low scrub hugging the ground: dark hollows with lit sprigs
+  const scrub = Array.from({ length: 12 }, (_, i) => {
+    const w = 12 + (i % 4) * 5, h = 8 + (i % 3) * 2, pc = new PixelCanvas(w, h);
+    const n = 2 + (i % 4);
+    leafMass(pc, Array.from({ length: n }, (_, k) => ({ x: 4 + ((w - 8) * k) / (n - 1), y: h * 0.55 + ((k * 7 + i) % 3) - 1, r: 3 + ((k + i) % 3) * 0.7 })), i % 3 ? C.leafGreen : C.leafDeep, seed + i, { density: 1.1, light: 0.2 });
+    return pc;
+  });
   const flowers = Array.from({ length: 6 }, (_, i) => flower(i + seed));
   const shrooms = Array.from({ length: 3 }, (_, i) => mushroom(i + seed));
-  const count = Math.round((W * (H - groundTop)) / 120);
+  const thicket = makeNoise(seed + 71);
+  for (let k = 0; k < (W * (H - groundTop)) / 210; k++) {
+    const pc = scrub[Math.floor(r() * scrub.length)];
+    const x = Math.floor(r() * (W + 10)) - 10, y = groundTop + 4 + Math.floor(r() * (H - groundTop));
+    if (fbm(thicket, x / 46, y / 34, 2) < 0.53) continue;
+    const mx = Math.min(W - 1, Math.max(0, x + (pc.w >> 1))), my = Math.min(H - 1, y + (pc.h >> 1));
+    if (dist[my * W + mx] < roadHalf + 4 + pc.w / 2 || pondAt(inp.ponds, mx, my, 0) < 1.7) continue;
+    if (inp.spots.some((s) => Math.abs(s.x - mx) < 18 + pc.w / 2 && Math.abs(s.y - my) < 11 + pc.h / 2)) continue;
+    blit(pc, x, y);
+  }
+  const count = Math.round((W * (H - groundTop)) / 150);
   for (let k = 0; k < count; k++) {
     const x = Math.floor(r() * W), y = groundTop + 6 + Math.floor(r() * (H - groundTop - 6));
     const d = dist[y * W + x];
@@ -142,7 +175,7 @@ export function paintTerrain(inp: TerrainInput, dist: Float32Array): ImageData {
     else if (roll < 0.92 && clump > 0.45) {
       // flowers come in small patches
       for (let f = 0; f < 3; f++) blit(flowers[Math.floor(r() * flowers.length)], x + Math.floor(r() * 10 - 5), y + Math.floor(r() * 6 - 3));
-    } else if (roll > 0.99) blit(shrooms[Math.floor(r() * shrooms.length)], x, y);
+    } else if (roll > 0.996) blit(shrooms[Math.floor(r() * shrooms.length)], x, y);
   }
   for (const m of inp.meadows) {
     for (let k = 0; k < m.r * m.r * 0.05; k++) {
