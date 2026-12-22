@@ -102,7 +102,7 @@ Generated from the seed and checked for playability:
 - **Grid:** about 9 × 15 isometric tiles in portrait.
 - **Road:** a seeded random walk from the spawn at the top to the keep at the bottom, with limits on minimum and maximum length and on the number of turns.
 - **Tower plots:** 8–14 fixed plots next to the road. Tiles that see the most of the road get priority, so plot placement is part of the daily puzzle.
-- **Daily modifier (optional, one per day):** for example "Goblin Rush" (more fast enemies) or "Lean Treasury" (−20% starting gold).
+- **Daily twist (one per day, same for everyone):** one extra rule, listed in `src/game/twists.ts`. Every fifth day has the twist of that day's season (dry heat, thick fog, hard frost, fresh recruits); the days between take turns with goblin rush, lean treasury, two dragons and iron legion. A twist gives something and takes something, so no day is much easier. It stands on the parchment before the siege and under the wave counter. While developing, `?twist=<id>` shows another one.
 - **Checks:** reject and regenerate if the road is too short or too long, or if there are too few plots.
 
 ---
@@ -114,19 +114,35 @@ Defenders are people placed on fixed spots beside the road, not buildings.
 | Defender | Role | Cost | Notes |
 |---|---|---|---|
 | Archer | Fast single target | 70 | Hits ground and flying |
-| Mage | Arcane blast, splash | 100 | Ignores armour; ground only |
-| Ice Wizard | Slow + light damage | 80 | Slows 45–65%; hits flying |
+| Mage | Arcane blast, splash | 100 | Ignores armour, breaks plate; ground only |
+| Ice Wizard | Slow + light damage | 70 | Slows 50–65%; hits flying |
 
-Each has 3 levels. Dismissing refunds 70%. Exact numbers live in `src/game/config.ts`; `npm run simulate` runs a bot through a siege for balance checks.
+Each has 3 levels, and the third is a choice between two trainings, each with its own outfit:
+
+| Defender | Either | Or |
+|---|---|---|
+| Archer | Longbow: slow, heavy, far-reaching shots | Twin shot: two quick arrows at two enemies |
+| Mage | Firestorm: a much wider blast | Hexer: cursed enemies take 50% more damage from everyone |
+| Ice Wizard | Deep freeze: stops one enemy for a moment | Blizzard: slows a whole group |
+
+**Boiling oil:** once a wave runs, the castle can throw a pot at any stretch of road. It ignores armour and burns for a few seconds, then needs 38 seconds of battle to heat up again.
+
+Dismissing refunds 70%. Exact numbers live in `src/game/config.ts`.
+
+**Balance target:** a careful player wins about half of their tries, so most people beat the siege within the day's five. Archers alone rarely win, a team without a mage rarely wins, and nobody wins without preparing for the dragon. `npm run balance` plays many days with bots of different skill and shows how often each wins and where hearts are lost; run it after any change to the rules. Nothing in the rules is random at play time.
 
 ## 7. Enemies (v1)
 
 | Enemy | Trait |
 |---|---|
 | Goblin | Fast, low health, comes in swarms |
+| – red hood (wave 3 on) | Sprints when hit |
 | Orc | Medium speed, armored, solid health |
+| – iron orc (wave 5 on) | Arrows bounce off until a mage breaks the plate |
+| – wolf orc (wave 7 on) | Everyone near it walks faster |
 | Cyclops | Slow, heavy armour (arrows barely scratch it); its club smash stuns nearby defenders |
-| **Boss: Dragon** (final wave) | Flies, so it ignores the road and goes straight for the keep. Breathes fire on towers. Only Archer and Ice Wizard can hit it while airborne |
+| – pale cyclops (wave 8 on) | Cannot be slowed or frozen |
+| **Boss: Dragon** (final wave) | Flies, so it ignores the road and goes straight for the keep. If it gets there, the keep falls. Its fire stuns the best-trained defender in reach. Only Archer and Ice Wizard can hit it |
 
 The wave mix comes from the seed and an overall difficulty budget per wave.
 
@@ -195,7 +211,7 @@ src/
 - **Scale:** a hero is 52 px tall and everything else is sized against that. Doors 34, cottage 97, windmill 116, grown trees 90–125, young trees 55–70, lantern 45, fence 23, sheep 22, castle gate 47. If heroes change size, change these too. Draw new sizes; never stretch a sprite.
 - **Depth:** the sun is front-left, everywhere. Far things are smaller and veiled in the mood's `HAZE` colour in flat steps (`airAt` in `terrain.ts`), never blurred. Ground has swells and rocky ledges, which keep away from the road, defender spots and buildings. Everything standing throws a long shadow to the right (`dx`/`dy` on a shadow). Buildings show two sides: a lit front and a shaded gable, with doors and windows set back. Dark leaves along the bottom edge frame the view but never cover the road or a defender spot.
 - **Hero levels:** `src/art/heroes.ts` re-tints the original painting and adds rough cloth and fur. Each level must be obvious at game size: a new main colour at every level, a close collar at level 2, a slightly larger one and a narrow cloak at level 3. Keep the body lean and believable: worn, muted, no bulky shoulders, shiny gold, horns, wings or floating props. Archer: green scout, steel helmet and breastplate, black steel with bear fur and an oxblood cloak. Mage: purple, wine red with fur, black with raven feathers. Ice wizard: blue, navy with wolf fur, pale robe with snow fur and a navy cloak. If a hero video is replaced, check the first-frame positions in `POSES`.
-- **Warband:** each walking enemy has three looks (`src/art/warband.ts`), dealt out by unit number. They are for the eye only and never change strength. Same rules as the heroes: worn, dull, close-fitting.
+- **Warband:** each walking enemy has three looks (`src/art/warband.ts`), decided when the wave is generated, so everyone sees the same ones. Four looks mean something (section 7); the others are for the eye only. The panel before each wave shows who comes and explains a trait the first time. Same rules as the heroes: worn, dull, close-fitting.
 - **Lands:** each day has a season (summer, autumn, winter, spring) and a landmark (windmill, chapel, watchtower), chosen by the siege number in `src/art/lands.ts`. The two rotate separately, so a pairing returns after 12 days. A season swaps the greenery ramps, roofs, flowers and falling leaves; winter also settles snow on anything facing the sky. Looks only: road, spots and waves are the same in any land. Preview with `?season=winter&landmark=chapel`.
 - **v0 (now):** pixel art drawn in code (`src/art/`) with a shared palette, light from the upper left and automatic outlines. `npm run sprites` exports every sprite as a PNG strip to `public/sprites/` with `sprites.json` frame data.
 - **Later:** swap in real sprite sheets with no code changes, by following this spec:

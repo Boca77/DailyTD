@@ -6,6 +6,7 @@ A daily tower defense game in isometric pixel art. Every day brings one new sieg
 npm install
 npm run dev       # open the full-page kingdom
 npm run sprites   # export sprite PNG strips to public/sprites/
+npm run balance   # bots of different skill play many days: win rates and lost hearts (about a minute)
 npm run simulate  # bot plays a siege headless (balance check): npm run simulate -- <seed> [archers]
 ```
 
