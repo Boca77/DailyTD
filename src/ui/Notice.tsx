@@ -14,7 +14,7 @@ export function Notice({ weather, stage, shuffled, past, week, challenge, onWeek
   return (
     <div className="notice" onPointerDown={(e) => e.stopPropagation()}>
       <div className="notice-kicker">{week ? `Challenge #${daily.siege}` : shuffled === null ? `Siege #${daily.siege}` : 'Shuffled stage'}</div>
-      <div className="notice-date">{shuffled !== null ? `No. ${shuffled} · free practice` : past ? `${date} · practice` : week ? `this week, until ${date}` : date}</div>
+      <div className="notice-date">{shuffled !== null ? `No. ${shuffled} · free practice` : past ? `${date} · practice` : week ? `until ${date}` : date}</div>
       <div className="notice-name">{stage.name}</div>
       {HERALD[weather] && <div className="notice-weather">{HERALD[weather]}</div>}
       <p className="notice-text">
