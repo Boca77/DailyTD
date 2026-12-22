@@ -32,3 +32,15 @@ export function iceShard(): LitCanvas {
   pc.light(6, 2.5, 10, C.ice[2]);
   return pc;
 }
+
+/** Iron pot of burning oil, thrown from the castle. */
+export function oilPot(frame = 0): LitCanvas {
+  const pc = new LitCanvas(13, 15);
+  blob(pc, 6.5, 9.5, 5, 4.6, C.steel, 0.35);
+  pc.rect(3, 5, 7, 1, C.steel[1]);
+  pc.rect(4, 4, 5, 1, C.fire[3]);
+  const tip = frame % 2 ? 5 : 7;
+  for (const [x, y, k] of [[5, 3, 3], [6, 3, 2], [7, 3, 3], [6, 2, 3], [tip, 1, 4], [4, 4, 4], [8, 4, 4]] as const) pc.glow(x, y, C.fire[k]);
+  pc.light(6.5, 4, 16, C.fire[3]);
+  return pc;
+}

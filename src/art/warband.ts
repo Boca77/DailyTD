@@ -1,6 +1,6 @@
 // Three looks for every walking enemy, so a crowd is a warband and not copies of one body.
-// Looks are only for the eye: every goblin has the same strength. As with the heroes, the
-// painting from the video stays and is re-tinted; gear sits close and looks worn.
+// Four looks mark a trait (TRAITS in game/config.ts): red hood, iron orc, wolf orc and pale
+// cyclops. The others are only for the eye. As with the heroes, the painting from the video stays and is re-tinted; gear sits close and looks worn.
 // Positions are given on a sheet's first frame; `track` follows the body in later frames.
 import { INK, LitCanvas, mix, selectiveOutline } from './pixel';
 import { rawFrame, type IndexedSheet } from './imported';

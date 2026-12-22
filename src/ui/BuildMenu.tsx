@@ -1,26 +1,12 @@
-import { useEffect, useRef } from 'react';
-import { SPRITES, heroSprite } from '../art/index';
-import { PAD, type HeroLevel } from '../art/heroes';
+import { heroSprite, outfit } from '../art/index';
+import type { HeroLevel } from '../art/heroes';
 import type { Game } from '../game/game';
 import { DEFENDERS, type DefType } from '../game/config';
+import { Portrait } from './Portrait';
 
 type Props = { game: Game; spot: number; gold: number; anchor: { x: number; y: number; bodyH: number } };
 
-/** Hero portrait: head and shoulders cut from the idle sprite of that level. */
-function Portrait({ type, level = 0 }: { type: DefType; level?: HeroLevel }) {
-  const ref = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const cv = ref.current!, def = SPRITES.find((s) => s.id === heroSprite(type, level))!;
-    const pc = def.draw(0);
-    const src = document.createElement('canvas');
-    src.width = pc.w; src.height = pc.h;
-    src.getContext('2d')!.putImageData(new ImageData(pc.toRGBA() as Uint8ClampedArray<ArrayBuffer>, pc.w, pc.h), 0, 0);
-    const g = cv.getContext('2d')!;
-    g.clearRect(0, 0, cv.width, cv.height);
-    g.drawImage(src, Math.round((cv.width - pc.w) / 2), 1 - (level ? PAD.top : 0));
-  }, [type, level]);
-  return <canvas ref={ref} width={34} height={30} className="menu-portrait" aria-hidden />;
-}
+const Face = ({ type, level = 0 }: { type: DefType; level?: HeroLevel }) => <Portrait sprite={heroSprite(type, level)} padded={level > 0} />;
 
 export function BuildMenu({ game, spot, gold, anchor }: Props) {
   const d = game.defenderAt(spot);
@@ -39,16 +25,16 @@ export function BuildMenu({ game, spot, gold, anchor }: Props) {
         <>
           <div className="menu-title">Place a defender</div>
           {(Object.keys(DEFENDERS) as DefType[]).map((t) => {
-            const s = DEFENDERS[t];
-            const afford = gold >= s.cost;
+            const s = DEFENDERS[t], cost = game.heroCost(t);
+            const afford = gold >= cost;
             return (
               <button key={t} className="menu-row" disabled={!afford} onClick={() => game.place(spot, t)}>
-                <Portrait type={t} />
+                <Face type={t} />
                 <span className="menu-text">
                   <span className="menu-name">{s.name}</span>
                   <span className="menu-blurb">{s.blurb}</span>
                 </span>
-                <span className="menu-cost">{s.cost}</span>
+                <span className="menu-cost">{cost}</span>
               </button>
             );
           })}
@@ -56,24 +42,32 @@ export function BuildMenu({ game, spot, gold, anchor }: Props) {
       ) : (
         <>
           <div className="menu-title">
-            {DEFENDERS[d.type].name} <span className="menu-level">Lv {d.level + 1}</span>
+            {d.level === 2 ? DEFENDERS[d.type].paths[d.path].name : DEFENDERS[d.type].name} <span className="menu-level">Lv {d.level + 1}</span>
           </div>
           {(() => {
-            const cost = game.upgradeCost(d);
-            const next = cost !== null ? DEFENDERS[d.type].levels[d.level + 1] : null;
-            const cur = DEFENDERS[d.type].levels[d.level];
-            return (
-              <button className="menu-row" disabled={cost === null || gold < cost} onClick={() => game.upgrade(spot)}>
-                <Portrait type={d.type} level={Math.min(2, d.level + 1) as HeroLevel} />
-                <span className="menu-text">
-                  <span className="menu-name">{cost === null ? 'Max level' : 'Upgrade'}</span>
-                  <span className="menu-blurb">
-                    {next ? `Damage ${cur.dmg}→${next.dmg} · Range ${cur.range}→${next.range}` : 'Fully trained'}
-                  </span>
-                </span>
-                <span className="menu-cost">{cost ?? '—'}</span>
-              </button>
+            const cost = game.upgradeCost(d), cur = game.stats(d);
+            if (cost === null) return (
+              <div className="menu-row still">
+                <Face type={d.type} level={outfit(2, d.path)} />
+                <span className="menu-text"><span className="menu-name">Fully trained</span><span className="menu-blurb">{DEFENDERS[d.type].paths[d.path].blurb}</span></span>
+              </div>
             );
+            // the third level is a choice between two trainings
+            const choices = d.level === 1 ? ([0, 1] as const) : ([0] as const);
+            return choices.map((p) => {
+              const next = game.statsAt(d.type, (d.level + 1) as 1 | 2, p), way = d.level === 1 ? DEFENDERS[d.type].paths[p] : null;
+              return (
+                <button key={p} className="menu-row" disabled={gold < cost} onClick={() => game.upgrade(spot, p)}>
+                  <Face type={d.type} level={outfit((d.level + 1) as 1 | 2, p)} />
+                  <span className="menu-text">
+                    <span className="menu-name">{way ? way.name : 'Upgrade'}</span>
+                    {way && <span className="menu-blurb">{way.blurb}</span>}
+                    <span className="menu-blurb">{way ? `Damage ${next.dmg}${next.arrows ? ` ×${next.arrows}` : ''} · Range ${next.range}` : `Damage ${cur.dmg}→${next.dmg} · Range ${cur.range}→${next.range}`}</span>
+                  </span>
+                  <span className="menu-cost">{cost}</span>
+                </button>
+              );
+            });
           })()}
           <button className="menu-row sell" onClick={() => game.sell(spot)}>
             <span className="menu-icon">✕</span>

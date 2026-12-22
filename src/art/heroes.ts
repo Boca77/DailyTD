@@ -1,7 +1,8 @@
 // What a hero wears at each level. Level 1 is the character as it came from the video.
 // Levels 2 and 3 keep every fold and highlight of that painting and only re-tint it, so
 // leather becomes worn steel and cloth takes a new dye. Rank shows in the outline too: a close
-// collar of fur or feathers at level 2, and a narrow cloak behind at level 3. The body keeps
+// collar of fur or feathers at level 2, and a narrow cloak behind at level 3. The two
+// trainings of level 3 differ in dye. The body keeps
 // its lean shape. Colours stay muted; nothing shiny, clean, bulky or fanciful.
 // Positions are given on a sheet's first frame; `track` finds how far the head or chest
 // has moved in every later frame.
@@ -9,7 +10,8 @@ import { INK, LitCanvas, hexToRgba, mix, rng, selectiveOutline } from './pixel';
 import { rawFrame, type IndexedSheet } from './imported';
 import type { DefType } from '../game/config';
 
-export type HeroLevel = 0 | 1 | 2;
+/** Outfits: levels 1 to 3, and 3 is the third level's other training. */
+export type HeroLevel = 0 | 1 | 2 | 3;
 
 /** Room around the source frame for mantles. */
 export const PAD = { x: 9, top: 4 };
@@ -145,7 +147,7 @@ type Pose = {
   head: Box; chest: Box; left: [number, number]; right: [number, number];
   torso?: Box; bow?: (x: number, y: number) => boolean;
 };
-type Dresser = (pc: LitCanvas, level: 1 | 2, at: { pose: Pose; head: Shift; chest: Shift; sway: number }) => void;
+type Dresser = (pc: LitCanvas, level: 1 | 2, alt: boolean, at: { pose: Pose; head: Shift; chest: Shift; sway: number }) => void;
 export const within = (b: Box, x: number, y: number) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
 
 /** Recolour every painted pixel that does not glow; return null to leave it alone. */
@@ -160,14 +162,14 @@ export function recolour(pc: LitCanvas, f: (c: string, k: ReturnType<typeof hsl>
 const shoulders = (pose: Pose, s: Shift) => [PAD.x + pose.left[0] + s.dx, PAD.top + pose.left[1] + s.dy, PAD.x + pose.right[0] + s.dx, PAD.top + pose.right[1] + s.dy] as const;
 
 /** Scout -> ranger with helmet and breastplate -> veteran in black steel, bear fur and a long oxblood cloak. */
-const dressArcher: Dresser = (pc, level, { pose, head, chest, sway }) => {
+const dressArcher: Dresser = (pc, level, alt, { pose, head, chest, sway }) => {
   const steel = level === 1 ? DYE.steel : DYE.blackSteel, shine = level === 1 ? 1.5 : 1.15;
   recolour(pc, (c, { h, s, l }, x, y) => {
     const cloth = h > 46 && h < 200 && s > 0.1, cx = x - chest.dx, cy = y - chest.dy;
     const helmet = within([pose.head[0], pose.head[1] - 2, pose.head[2], pose.head[1] + 4], x - head.dx, y - head.dy);
     if (cloth && helmet) return glaze(c, steel, level === 1 ? 1.15 : 0.95, 0.08);
     if (cloth && within([pose.left[0] - 3, pose.left[1] - 2, pose.left[0] + 3, pose.left[1] + 3], cx, cy)) return glaze(c, steel, 1.1, 0.1);
-    if (cloth) return level === 1 ? glaze(c, DYE.forest, 0.62, 0.1) : glaze(c, DYE.oxblood, 0.72, 0.08);
+    if (cloth) return level === 1 ? glaze(c, DYE.forest, 0.62, 0.1) : glaze(c, alt ? '#3f5257' : DYE.oxblood, alt ? 0.8 : 0.72, 0.08);
     const brown = (h < 48 || h > 300) && l < 0.62;
     if (brown && within(pose.torso!, cx, cy)) return glaze(c, steel, shine, 0.1);
     if (level === 2 && l < 0.66 && pose.bow!(x, y)) return glaze(c, DYE.horn, 1.5, 0.1);
@@ -184,15 +186,15 @@ const dressArcher: Dresser = (pc, level, { pose, head, chest, sway }) => {
   if (level === 1) mantle(pc, lx, ly - 2, rx - 1, ry - 1, WOLF, 2, [5, 6], 5);
   else {
     mantle(pc, lx - 1, ly - 2, rx - 1, ry - 1, BEAR, 4, [5, 6], 5);
-    cloak(pc, lx - 2, rx, ly + 3, pc.h - 8, 2, CLOAK.oxblood, sway, 11);
+    cloak(pc, lx - 2, rx, ly + 3, pc.h - 8, 2, alt ? ['#546a6e', '#3d4f54', '#2b393d', '#1b2427'] : CLOAK.oxblood, sway, 11);
   }
 };
 
 /** Acolyte -> sorcerer in wine red and fur -> archmage in black, raven feathers and a ragged cloak. */
-const dressMage: Dresser = (pc, level, { pose, head, chest, sway }) => {
+const dressMage: Dresser = (pc, level, alt, { pose, head, chest, sway }) => {
   recolour(pc, (c, { h, s, l }, x, y) => {
     if (l < 0.05 || y > 49 || (x > 26 && y < 14)) return null; // the void under the hood, the boots and the orb
-    if (h > 235 && h < 345 && s > 0.1) return level === 1 ? glaze(c, DYE.wine, 0.84, 0.06) : glaze(c, DYE.black, 0.58, 0.08);
+    if (h > 235 && h < 345 && s > 0.1) return level === 1 ? glaze(c, DYE.wine, 0.84, 0.06) : alt ? glaze(c, DYE.black, 0.58, 0.08) : glaze(c, '#6e3420', 0.8, 0.06);
     if (h >= 18 && h < 56 && s > 0.3 && l > 0.2) return glaze(c, DYE.brass, level === 1 ? 1.12 : 0.9, 0.3);
     return null;
   });
@@ -207,11 +209,11 @@ const dressMage: Dresser = (pc, level, { pose, head, chest, sway }) => {
 };
 
 /** Apprentice -> frost mage in navy and wolf fur -> old master in bone white, snow fur and a dark cloak. */
-const dressIce: Dresser = (pc, level, { pose, head, chest, sway }) => {
+const dressIce: Dresser = (pc, level, alt, { pose, head, chest, sway }) => {
   recolour(pc, (c, { h, s }, x, y) => {
     if (h < 165 || h > 345 || s < 0.14 || y > 55 || x > 28) return null; // boots and staff stay
     if (level === 1) return glaze(c, DYE.navy, 0.62, 0.08);
-    return y - head.dy <= pose.head[3] ? glaze(c, DYE.night, 0.58, 0.08) : glaze(c, DYE.bone, 1.4, 0.24);
+    return y - head.dy <= pose.head[3] ? glaze(c, DYE.night, 0.58, 0.08) : alt ? glaze(c, '#5d7078', 0.95, 0.12) : glaze(c, DYE.bone, 1.4, 0.24);
   });
   const [lx, ly, rx, ry] = shoulders(pose, chest);
   if (level === 1) mantle(pc, lx - 1, ly - 1, rx - 1, ry - 1, WOLF, 4, [5, 12], 7);
@@ -240,7 +242,7 @@ const DRESSERS: Record<DefType, Dresser> = { archer: dressArcher, mage: dressMag
 const wardrobe = new Map<string, LitCanvas>();
 
 /** One frame of a hero dressed for `level`. `pose` names the sheet's entry in POSES. */
-export function heroFrame(type: DefType, pose: string, sheet: IndexedSheet, level: 1 | 2, frame: number): LitCanvas {
+export function heroFrame(type: DefType, pose: string, sheet: IndexedSheet, level: 1 | 2 | 3, frame: number): LitCanvas {
   const key = `${pose} ${level} ${frame}`, done = wardrobe.get(key);
   if (done) return done;
   const p = POSES[pose], src = rawFrame(sheet, frame);
@@ -248,7 +250,7 @@ export function heroFrame(type: DefType, pose: string, sheet: IndexedSheet, leve
   pc.paste(src, PAD.x, PAD.top);
   pc.emissive.paste(src.emissive, PAD.x, PAD.top);
   pc.lights = src.lights.map((l) => ({ ...l, x: l.x + PAD.x, y: l.y + PAD.top }));
-  DRESSERS[type](pc, level, { pose: p, head: track(sheet, frame, p.head), chest: track(sheet, frame, p.chest), sway: Math.sin((frame / sheet.frames.length) * Math.PI * 2) * 1.6 });
+  DRESSERS[type](pc, level === 1 ? 1 : 2, level === 3, { pose: p, head: track(sheet, frame, p.head), chest: track(sheet, frame, p.chest), sway: Math.sin((frame / sheet.frames.length) * Math.PI * 2) * 1.6 });
   selectiveOutline(pc, 0.8);
   wardrobe.set(key, pc);
   return pc;

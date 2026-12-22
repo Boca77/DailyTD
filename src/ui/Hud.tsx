@@ -1,9 +1,10 @@
 import type { Snapshot } from '../game/game';
 import { KEEP_HP } from '../game/config';
+import type { Twist } from '../game/twists';
 
-type Props = { snap: Snapshot; triesLeft: number; siege: number };
+type Props = { snap: Snapshot; triesLeft: number; siege: number; twist: Twist };
 
-export function Hud({ snap, triesLeft, siege }: Props) {
+export function Hud({ snap, triesLeft, siege, twist }: Props) {
   const inGame = snap.phase !== 'ready';
   return (
     <div className="hud" onPointerDown={(e) => e.stopPropagation()}>
@@ -21,6 +22,7 @@ export function Hud({ snap, triesLeft, siege }: Props) {
           Siege #{siege}
           {inGame && <> · Wave {Math.min(snap.wave + 1, snap.waveCount)}/{snap.waveCount}</>}
         </span>
+        {inGame && twist.name && <span className="hud-sub twist" title={twist.text}>{twist.name}</span>}
         {inGame && (
           <span className={`keep-hp ${snap.hp <= 5 ? 'low' : ''}`}>
             ♥ {snap.hp}/{KEEP_HP}

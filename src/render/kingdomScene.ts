@@ -4,14 +4,14 @@
 
 import { HAZE } from '../art/palette';
 import { landFor, type Land } from '../art/lands';
-import { SPRITES, enemySprite, heroSprite } from '../art/index';
+import { SPRITES, enemySprite, heroSprite, outfit } from '../art/index';
 import { rng } from '../art/pixel';
 import { arrow, iceShard } from '../art/projectiles';
 import { MILL_HUB, SAIL_C, SAIL_FRAMES, sails } from '../art/props';
 import { CASTLE, castle, prepareCastle } from '../art/scenery';
-import { DEFENDERS } from '../game/config';
+import { OIL, PACK } from '../game/config';
 import { ATTACK_MS, FLY_Z, type Defender, type Effect, type Enemy, type Game, type Shot } from '../game/game';
-import { roadDistance, type Pt } from '../game/layout';
+import { WORLD_H, roadDistance, type Pt } from '../game/layout';
 import { Fx } from './fx';
 import { Life, buildLifeArt, type LifeArt } from './life';
 import { paintCloud, paintCloudShadow, paintSky, type Mood } from './sky';
@@ -363,9 +363,10 @@ export class KingdomScene {
   private shotAt(s: Shot): Pt & { heading: number } {
     const p = this.at(s), to = this.at({ x: s.tx, y: s.ty });
     const left = Math.min(1, Math.hypot(s.tx - s.x, s.ty - s.y, s.tz - s.z) / (s.d0 || 1));
-    const reach = s.kind === 'fireball' ? 46 : 16;
+    const reach = s.kind === 'fireball' ? 46 : s.kind === 'pot' ? 0 : 16;
     const side = to.x < p.x ? -1 : 1;
-    const x = p.x + side * reach * left, y = p.y - s.z;
+    // a thrown pot flies in a high curve
+    const x = p.x + side * reach * left, y = p.y - s.z - (s.kind === 'pot' ? Math.sin(left * Math.PI) * 46 : 0);
     return { x, y, heading: Math.atan2(to.y - s.tz - y, to.x - x) };
   }
 
@@ -384,14 +385,28 @@ export class KingdomScene {
       } else if (s.kind === 'iceShard') {
         if (fresh) fx.burst(p.x, p.y, 8, 30, 320, ['#ffffff', '#9ce4f8', '#60bce8'], { lit: true });
         fx.add(p.x, p.y, (Math.random() - 0.5) * 8, 6 + Math.random() * 8, 420, ['#ffffff', '#9ce4f8', '#3a88c8'], { lit: true });
+      } else if (s.kind === 'pot') {
+        fx.add(p.x + (Math.random() - 0.5) * 5, p.y - 5, 0, -8, 480, ['#ffc040', '#ff8030', '#a02428', '#4a4050'], { lit: true, size: 2 });
       } else if (s.kind === 'fireball') {
         for (let k = 0; k < 2; k++) fx.add(p.x + (Math.random() - 0.5) * 6, p.y + (Math.random() - 0.5) * 6, 0, -14, 520, ['#fff080', '#ffc040', '#ff8030', '#a02428', '#4a4050'], { lit: true, size: 3 });
       } else fx.add(p.x - Math.cos(p.heading) * 7, p.y - Math.sin(p.heading) * 7, 0, 0, 150, ['#f4ecd8', '#c8c0b0'], { fade: true });
     }
     this.seen = top;
-    // walkers kick up dust, chilled ones shed snow
+    // oil burns on the road: flames, and smoke above them
+    for (const f of g.fires) {
+      const p = this.at(f), left = Math.min(1, (f.until - g.time) / 900);
+      for (let k = 0; k < 3; k++) if (Math.random() < left) {
+        const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * f.r;
+        const x = p.x + Math.cos(a) * d, y = p.y + Math.sin(a) * d * 0.5;
+        fx.add(x, y, (Math.random() - 0.5) * 6, -16 - Math.random() * 16, 480, ['#ffe9a0', '#f0a840', '#d8662c', '#8a2f22'], { lit: true, size: Math.random() < 0.5 ? 3 : 2 });
+        if (Math.random() < 0.14) fx.add(x, y - 14, 5, -18, 900, ['#5a524c', '#4a4440'], { size: 3, fade: true });
+      }
+    }
+    // walkers kick up dust, chilled ones shed snow, cursed ones trail purple smoke
     if (g.phase === 'wave') for (const e of g.enemies) {
       if (e.flying) { if (Math.random() < 0.12) { const p = this.at(e); fx.add(p.x + (Math.random() - 0.5) * 40, p.y - FLY_Z, 0, 16, 800, ['#ffc040', '#e04828', '#a02428'], { lit: true }); } continue; }
+      if (g.time < e.curseUntil && Math.random() < 0.2) { const p = this.at(e); fx.add(p.x + (Math.random() - 0.5) * 14, p.y - 8 - Math.random() * 22, 0, -12, 560, ['#b487cf', '#7d4aa0', '#432858'], { lit: true, size: 2 }); }
+      if (g.time < e.sprintUntil && Math.random() < 0.35) { const p = this.at(e); fx.add(p.x, p.y, 0, -5, 420, ['#e4d6b4', '#b8a484'], { size: 3, fade: true }); }
       const heavy = e.type === 'cyclops' ? 0.22 : e.type === 'orc' ? 0.1 : 0.06;
       if (Math.random() < heavy) { const p = this.at(e); fx.add(p.x + (Math.random() - 0.5) * 12, p.y, (Math.random() - 0.5) * 8, -7, 480, ['#d8c8a4', '#b8a484'], { size: 2, fade: true }); }
       if (g.time < e.slowUntil && Math.random() < 0.15) { const p = this.at(e); fx.add(p.x + (Math.random() - 0.5) * 16, p.y - Math.random() * 26, 0, 12, 500, ['#ffffff', '#9ce4f8']); }
@@ -413,6 +428,13 @@ export class KingdomScene {
     } else if (e.kind === 'coin') {
       fx.label(p.x, y - 6, `+${e.value ?? 0}`, '#ffe070');
       fx.burst(p.x, y, 5, 40, 520, ['#fff8c0', '#ffe070', '#c07c2c'], { g: 160, up: 46, lit: true, size: 2 });
+    } else if (e.kind === 'clang') {
+      fx.burst(p.x, y, 5, 60, 240, ['#ffffff', '#ffe8b0', '#c8903a'], { lit: true, g: 160 });
+    } else if (e.kind === 'break') {
+      fx.burst(p.x, y, 18, 58, 700, ['#d0d4d6', '#8a8f94', '#4c5054'], { size: 3, up: 26, g: 170 });
+    } else if (e.kind === 'oil') {
+      fx.burst(p.x, p.y, 40, 74, 620, ['#fff0b8', '#f0a840', '#d8662c', '#7a2a20'], { lit: true, size: 3, flat: 0.5, up: 16 });
+      fx.shake(2.5, 220);
     } else if (e.kind === 'smash') {
       fx.burst(p.x, y, 26, 70, 520, ['#ecd6a4', '#ac8c66', '#856a50'], { size: 3, flat: 0.45, up: 14, g: 60 });
       fx.shake(2.5, 220);
@@ -444,6 +466,7 @@ export class KingdomScene {
     // the ground hides the lower part of clouds that hang behind the hills
     c.drawImage(this.terrainImg, 0, 0);
     this.life.drawGround(c, t);
+    this.drawOil(t, lights);
     this.drawSpots(t);
 
     const { gate } = this;
@@ -462,6 +485,11 @@ export class KingdomScene {
     for (const fx of g.effects) if (fx.kind === 'death' && fx.enemy) {
       const p = this.at(fx);
       stands.push({ y: p.y, draw: () => this.drawCorpse(fx, p) });
+    }
+    for (const f of g.fires) for (let i = 0; i < 13; i++) {
+      const p = this.at(f), a = i * 2.4, d = f.r * 0.88 * Math.sqrt((i + 0.5) / 13), y = p.y + Math.sin(a) * d * 0.52;
+      const k = Math.min(1, (g.time - f.t0) / 200) * Math.min(1, (f.until - g.time) / 700);
+      stands.push({ y, draw: () => this.drawFlame(p.x + Math.cos(a) * d, y, (11 + ((i * 7) % 8)) * k, i + f.id, t) });
     }
     stands.sort((a, b) => a.y - b.y);
     for (const s of stands) s.draw();
@@ -496,6 +524,53 @@ export class KingdomScene {
     this.ctx.drawImage(this.low, sx * k, sy * k, W * k, H * k);
   }
 
+  /** Scorched road under burning oil, and the mark where the player aims the next pot. */
+  private drawOil(t: number, lights: LightQueue): void {
+    const { c, game: g } = this;
+    for (const f of g.fires) {
+      const p = this.at(f), k = Math.min(1, (g.time - f.t0) / 160) * Math.min(1, (f.until - g.time) / 500);
+      pixelEllipse(c, p.x, p.y, f.r * k, f.r * 0.52 * k, 'rgba(24,17,14,0.55)');
+      for (let i = 0; i < 5; i++) { // embers glow in patches, not as one disc
+        const a = i * 2.4 + f.id, d = f.r * 0.5 * k;
+        pixelEllipse(c, p.x + Math.cos(a) * d, p.y + Math.sin(a) * d * 0.5, f.r * 0.34 * k, f.r * 0.15 * k, `rgba(188,78,32,${0.42 + 0.14 * Math.sin(t / 110 + i * 2)})`);
+      }
+      lights.push({ x: p.x, y: p.y - 6, r: 46, color: '#ff8030' });
+    }
+    if (!g.aiming) return;
+    // the whole road glows faintly; the aimed stretch is circled
+    for (let i = 0; i < g.layout.path.length; i += 14) { const p = this.at(g.layout.path[i]); c.fillStyle = `rgba(255,190,110,${0.5 + 0.3 * Math.sin(t / 260 - i / 40)})`; c.fillRect(Math.round(p.x) - 1, Math.round(p.y), 3, 2); }
+    const m = this.cursor && this.roadAt(this.cursor);
+    if (m) {
+      const p = this.at(m);
+      pixelEllipse(c, p.x, p.y, OIL.radius, OIL.radius * 0.6, 'rgba(216,102,44,0.28)');
+      ring(c, p.x, p.y, OIL.radius, OIL.radius * 0.6, '#ffc878', t / 4000, 3);
+    }
+  }
+
+  /** One flame of burning oil, a few pixels wide, licking upwards. */
+  private drawFlame(x: number, y: number, size: number, seed: number, t: number): void {
+    const { c } = this, h = Math.round(size * (0.75 + 0.25 * Math.sin(t / 70 + seed * 5)));
+    for (const [tone, wide, tall] of [['#8a2f22', 4.6, 1], ['#cf5f2a', 3.4, 0.78], ['#eda244', 2.1, 0.52], ['#fbe3a0', 1, 0.28]] as const) {
+      c.fillStyle = tone;
+      const top = Math.max(1, Math.round(h * tall));
+      for (let j = 0; j < top; j++) {
+        const k = j / top, w = Math.round(wide * Math.sin(Math.PI * Math.min(1, 0.3 + k * 0.7)) + 0.4);
+        if (w > 0) c.fillRect(Math.round(x - w / 2 + Math.sin(t / 95 + seed + k * 2.6) * k * 2.4), Math.round(y) - j, w, 1);
+      }
+    }
+  }
+
+  private roadAt(v: Pt): Pt | null {
+    const { ox, oy, orientation } = this.cam, x = v.x - ox, y = v.y - oy;
+    return orientation === 'tall' ? this.game.onRoad(x, y) : this.game.onRoad(y, WORLD_H - x);
+  }
+
+  /** Map position of the road under a client point, or null if there is none near. */
+  aimAt(clientX: number, clientY: number): Pt | null {
+    this.setCursor(clientX, clientY);
+    return this.cursor && this.roadAt(this.cursor);
+  }
+
   private drawSpots(t: number): void {
     const { c, game: g } = this;
     const canBuild = g.phase === 'build' || g.phase === 'wave';
@@ -511,7 +586,7 @@ export class KingdomScene {
     });
     const d = g.selectedSpot === null ? undefined : g.defenderAt(g.selectedSpot);
     if (d) {
-      const p = this.at(d), { range } = DEFENDERS[d.type].levels[d.level];
+      const p = this.at(d), { range } = g.stats(d);
       c.beginPath();
       c.ellipse(p.x, p.y, range, range, 0, 0, Math.PI * 2);
       c.fillStyle = 'rgba(255,241,161,0.1)';
@@ -538,7 +613,7 @@ export class KingdomScene {
   private drawDefender(d: Defender, p: Pt, t: number, glows: GlowQueue, lights: LightQueue): void {
     const { c, game: g } = this;
     const attacking = g.time < d.attackUntil;
-    const a = this.art.anims.get(heroSprite(d.type, d.level, attacking))!;
+    const a = this.art.anims.get(heroSprite(d.type, outfit(d.level, d.path), attacking))!;
     // the attack plays from its first frame at the moment of the shot
     const animT = attacking ? g.time - (d.attackUntil - ATTACK_MS) : t;
     // a few sparks as the new gear appears
@@ -566,7 +641,7 @@ export class KingdomScene {
 
   private drawEnemy(e: Enemy, p: Pt, t: number, glows: GlowQueue, lights: LightQueue): void {
     const { c, game: g } = this;
-    const a = this.art.anims.get(enemySprite(e.type, e.id))!;
+    const a = this.art.anims.get(enemySprite(e.type, e.look))!;
     const left = this.faceLeft(e);
     const y = p.y - this.climb(e);
     // fade in at the edge of the map and out through the gate
@@ -576,8 +651,14 @@ export class KingdomScene {
       const k = e.type === 'cyclops' ? 1.6 : 1;
       pixelEllipse(c, p.x + 11 * k, y + 2, 15 * k, 3.5 * k, CAST);
       if (g.time < e.slowUntil) pixelEllipse(c, p.x, y, 11, 4, 'rgba(156,228,248,0.6)');
+      // the wolf orc's howl drives on everyone in this circle
+      if (e.trait === 'pack') { const w = (t / 1500) % 1; ring(c, p.x, y, PACK.radius * w, PACK.radius * 0.6 * w, `rgba(222,190,140,${0.6 * (1 - w)})`, 0, 2); }
+      else if (e.urged) for (const k of [0, 1]) { c.fillStyle = 'rgba(222,190,140,0.75)'; c.fillRect(Math.round(p.x + (left ? 11 : -14) + (left ? 1 : -1) * ((t / 45 + k * 4) % 7)), y - 5 - k * 6, 4, 1); }
     }
+    const frozen = g.time < e.frozenUntil;
+    if (frozen) t = 0; // caught in mid-step
     drawAnim(c, a, t, p.x, y + 1, left, e.offset, glows, lights);
+    if (frozen) this.drawIce(p.x, y, e.type === 'cyclops' ? 17 : e.type === 'orc' ? 12 : 9, a.anchorY);
     if (g.time < e.hitUntil) {
       c.globalCompositeOperation = 'lighter';
       c.globalAlpha *= 0.45;
@@ -585,6 +666,19 @@ export class KingdomScene {
       c.globalCompositeOperation = 'source-over';
     }
     c.globalAlpha = 1;
+  }
+
+  /** Block of ice around a frozen enemy. */
+  private drawIce(x: number, y: number, w: number, h: number): void {
+    const { c } = this, cx = Math.round(x), top = Math.round(y - h * 0.8);
+    for (let j = top; j <= y + 2; j++) {
+      const k = (j - top) / (y + 2 - top), half = Math.round(w * Math.min(1, 0.45 + k * 1.1) + (j % 7 < 3 ? 1 : 0));
+      c.fillStyle = 'rgba(150,204,224,0.42)'; c.fillRect(cx - half, j, half * 2, 1);
+      c.fillStyle = 'rgba(236,248,252,0.8)'; c.fillRect(cx - half, j, 1, 1);
+      c.fillStyle = 'rgba(58,110,140,0.8)'; c.fillRect(cx + half - 1, j, 1, 1);
+    }
+    c.fillStyle = 'rgba(244,252,255,0.75)';
+    for (let k = 0; k < 7; k++) c.fillRect(cx - Math.round(w * 0.5) + k, Math.round(y - h * 0.3) - k, 1, 2);
   }
 
   private hover(t: number): number {
@@ -613,7 +707,7 @@ export class KingdomScene {
   private drawCorpse(e: Effect, p: Pt): void {
     const k = (this.game.time - e.t0) / 360;
     if (k >= 1 || !e.enemy) return;
-    const { c } = this, a = this.art.anims.get(enemySprite(e.enemy, e.unit))!, f = a.frame(0).img;
+    const { c } = this, a = this.art.anims.get(enemySprite(e.enemy, e.look))!, f = a.frame(0).img;
     const h = Math.max(1, Math.round(a.h * (1 - k * 0.65))), w = Math.round(a.w * (1 + k * 0.2));
     c.globalAlpha = 1 - k;
     c.drawImage(f, Math.round(p.x - w / 2), Math.round(p.y - e.z + (a.h - a.anchorY) - h), w, h);

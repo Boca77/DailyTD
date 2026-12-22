@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { KingdomScene, type Mood } from './render/kingdomScene';
 import { LANDMARKS, SEASONS, landFor, landOf, type Land } from './art/lands';
 import { Game } from './game/game';
+import { PLAIN, TWISTS, twistFor, type Twist } from './game/twists';
 import { today } from './game/daily';
 import { TRIES_PER_DAY } from './game/config';
 import { beginAttempt, finishAttempt, loadDay, type DayRecord } from './game/storage';
@@ -25,9 +26,16 @@ function currentLand(siege: number): Land {
   return landOf(SEASONS.find((s) => s === q.get('season')) ?? day.season, LANDMARKS.find((l) => l === q.get('landmark')) ?? day.landmark);
 }
 
+/** The day's extra rule; ?twist= shows another one. */
+function currentTwist(siege: number): Twist {
+  const q = import.meta.env.DEV ? new URLSearchParams(window.location.search).get('twist') : null;
+  return [PLAIN, ...TWISTS].find((t) => t.id === q) ?? twistFor(siege, landFor(siege).season);
+}
+
 export function App() {
   const daily = useMemo(() => today(), []);
-  const game = useMemo(() => new Game(daily.seed), [daily.seed]);
+  const twist = useMemo(() => currentTwist(daily.siege), [daily.siege]);
+  const game = useMemo(() => new Game(daily.seed, twist), [daily.seed, twist]);
   const snap = useSyncExternalStore(game.subscribe, game.getSnapshot);
   const [record, setRecord] = useState<DayRecord>(() => loadDay(daily.key));
   const mood = useMemo(currentMood, []);
@@ -88,6 +96,11 @@ export function App() {
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (!sceneRef.current || !game.canAct()) return;
+    if (game.aiming) {
+      const p = sceneRef.current.aimAt(e.clientX, e.clientY);
+      if (!p || !game.pourOil(p.x, p.y)) game.setAiming(false);
+      return;
+    }
     const spot = sceneRef.current.pick(e.clientX, e.clientY);
     game.select(spot === game.selectedSpot ? null : spot);
   };
@@ -103,8 +116,8 @@ export function App() {
     >
       <canvas ref={canvasRef} className="world-canvas" />
       <div className="crt" aria-hidden />
-      <Hud snap={snap} triesLeft={bannersUp} siege={daily.siege} />
-      {snap.phase === 'ready' && <Notice daily={daily} record={record} triesLeft={triesLeft} />}
+      <Hud snap={snap} triesLeft={bannersUp} siege={daily.siege} twist={twist} />
+      {snap.phase === 'ready' && <Notice twist={twist} daily={daily} record={record} triesLeft={triesLeft} />}
       {anchor && snap.selectedSpot !== null && <BuildMenu game={game} spot={snap.selectedSpot} gold={snap.gold} anchor={anchor} />}
       {(snap.phase === 'won' || snap.phase === 'lost') && snap.result && (
         <Results result={snap.result} record={record} daily={daily} triesLeft={triesLeft} onRetry={startAttempt} onReplay={replay} practice={practice} />

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Game, Snapshot } from '../game/game';
 import { msUntilMidnight } from '../game/daily';
+import { WavePreview } from './WavePreview';
 
 type Torch = { on: boolean; toggle: () => void };
 type Props = {
@@ -31,6 +32,25 @@ function TorchButton({ on, toggle }: Torch) {
         <rect x="3" y="7" width="2" height="7" fill="#9a643c" />
         <rect x="3" y="7" width="1" height="7" fill="#c88c58" />
       </svg>
+    </button>
+  );
+}
+
+/** Boiling oil: tap, then tap the road. Fills up again while a wave runs. */
+function OilButton({ game, wait, aiming }: { game: Game; wait: number; aiming: boolean }) {
+  return (
+    <button
+      className={`oil ${aiming ? 'aiming' : ''}`} disabled={wait > 0} aria-pressed={aiming}
+      onClick={() => game.setAiming(!aiming)} title="Boiling oil: pick a stretch of road to set on fire"
+    >
+      <svg viewBox="0 0 14 14" width="28" height="28" shapeRendering="crispEdges" aria-hidden>
+        <g className="flame"><rect x="6" y="0" width="1" height="2" /><rect x="4" y="2" width="6" height="2" /><rect x="8" y="1" width="1" height="1" /></g>
+        <rect className="flame-core" x="6" y="3" width="2" height="1" />
+        <rect x="3" y="4" width="8" height="1" fill="#8a8f94" />
+        <rect x="2" y="5" width="10" height="6" fill="#4c5054" /><rect x="3" y="11" width="8" height="1" fill="#33363a" />
+        <rect x="3" y="6" width="2" height="3" fill="#7a7f84" /><rect x="3" y="12" width="2" height="1" fill="#33363a" /><rect x="9" y="12" width="2" height="1" fill="#33363a" />
+      </svg>
+      <span>{wait > 0 ? `${wait}s` : 'Oil'}</span>
     </button>
   );
 }
@@ -69,6 +89,7 @@ export function BottomBar({ game, snap, triesLeft, onStart, onReplay, torch }: P
     content = (
       <>
         {snap.wave === 0 && game.defenders.length === 0 && <div className="bar-hint">Tap a glowing spot to place a defender</div>}
+        <WavePreview game={game} wave={snap.wave} />
         <div className="bar-row">
           <button className="action" onClick={() => { game.select(null); game.startWave(); }}>
             {snap.wave === 0 ? 'Start wave 1 ▶' : `Wave ${snap.wave + 1} ▶`}
@@ -79,7 +100,10 @@ export function BottomBar({ game, snap, triesLeft, onStart, onReplay, torch }: P
     );
   } else if (snap.phase === 'wave') {
     content = (
+      <>
+      {snap.aiming && <div className="bar-hint">Tap the road to pour the oil</div>}
       <div className="bar-row">
+        <OilButton game={game} wait={snap.oilWait} aiming={snap.aiming} />
         <div className="bar-status">
           <span className="panel-label">Wave {snap.wave + 1}</span>
           <span>{snap.enemiesLeft} left</span>
@@ -89,6 +113,7 @@ export function BottomBar({ game, snap, triesLeft, onStart, onReplay, torch }: P
         </button>
         {torch && <TorchButton {...torch} />}
       </div>
+      </>
     );
   }
   return (

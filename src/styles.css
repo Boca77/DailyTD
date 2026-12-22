@@ -100,6 +100,7 @@ button { font-family: inherit; }
   border-radius: 4px;
   background: rgba(20, 23, 27, 0.8);
 }
+.hud-sub.twist { color: var(--gold); letter-spacing: 0.1em; }
 .keep-hp { color: #f0a080; font-size: 10px; letter-spacing: 0.1em; }
 .keep-hp.low { color: #fff; background: #942d24; animation: pulse 0.8s infinite alternate; }
 @keyframes pulse { to { opacity: 0.6; } }
@@ -119,6 +120,7 @@ button { font-family: inherit; }
   pointer-events: none;
 }
 .bottom-bar > * { pointer-events: auto; }
+.bottom-bar > .preview { pointer-events: none; }
 
 .action {
   font-size: 13px;
@@ -188,6 +190,44 @@ button { font-family: inherit; }
 @keyframes flicker { from { opacity: 1; } to { opacity: 0.8; } }
 @media (prefers-reduced-motion: reduce) { .torch.on .flame { animation: none; } }
 
+/* boiling oil */
+.oil {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 78px;
+  min-height: 44px;
+  padding: 0 10px 0 6px;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--panel);
+  border: 2px solid var(--accent);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.oil .flame { fill: #d8662c; }
+.oil .flame-core { fill: #f0c060; }
+.oil:disabled { border-color: var(--panel-edge); opacity: 0.75; cursor: default; }
+.oil:disabled .flame, .oil:disabled .flame-core { fill: #4a382b; }
+.oil.aiming { background: #5c2a1e; box-shadow: 0 0 12px rgba(255, 150, 70, 0.45); }
+.oil:focus-visible { outline: 2px solid #ffe070; outline-offset: 2px; }
+
+/* who comes next */
+.preview {
+  max-width: min(330px, 92vw);
+  pointer-events: none;
+  padding: 5px 8px;
+  background: var(--panel);
+  border: 2px solid var(--panel-edge);
+  border-radius: 3px;
+}
+.preview-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 10px; }
+.preview-foe { display: flex; align-items: center; gap: 4px; font-size: 11px; }
+.preview-face { width: 32px; height: 30px; image-rendering: pixelated; background: linear-gradient(#7d782f, #4a4f28); border: 1px solid var(--ink); }
+.preview-foe.special .preview-face { outline: 1px solid #d8662c; }
+.preview-news { font-size: 9px; line-height: 1.45; margin-top: 5px; text-align: center; }
+.preview-news b { color: var(--gold); font-weight: 400; }
+
 /* ---------------------------------------------------------------- build menu (wooden sign) */
 
 .build-menu {
@@ -236,6 +276,7 @@ button { font-family: inherit; }
 .menu-cost::before { content: '● '; color: #c8903a; }
 .menu-cost.plus { color: #4e5528; }
 .menu-row.sell { background: #cdb38b; }
+.menu-row.still { cursor: default; }
 
 /* ---------------------------------------------------------------- notice (parchment) */
 
@@ -267,6 +308,8 @@ button { font-family: inherit; }
 .notice-kicker { font-size: 18px; letter-spacing: 0.1em; color: #942d24; }
 .notice-date { font-size: 9px; letter-spacing: 0.2em; text-transform: uppercase; opacity: 0.7; margin-top: 2px; }
 .notice-text { font-size: 10px; line-height: 1.5; margin: 10px 0 12px; }
+.notice-twist { font-size: 9px; line-height: 1.5; margin: 0 0 12px; padding: 7px 8px; background: rgba(148, 45, 36, 0.1); border: 1px dashed var(--parch-dark); }
+.notice-twist span { display: block; font-size: 11px; color: #942d24; }
 .notice-stats { display: flex; justify-content: space-around; font-size: 8px; text-transform: uppercase; letter-spacing: 0.1em; }
 .notice-stats span { display: block; font-size: 16px; color: #7e4a24; }
 
@@ -305,6 +348,11 @@ button { font-family: inherit; }
 .scroll-actions { display: flex; flex-direction: column; gap: 10px; align-items: center; }
 .scroll-actions .bar-note { color: var(--text); }
 
+/* On tall screens the castle is at the top, and building spots reach down to the bar. */
+@media (max-aspect-ratio: 1/1) {
+  .preview { position: fixed; top: calc(max(10px, env(safe-area-inset-top)) + 74px); left: 50%; transform: translateX(-50%); width: max-content; }
+}
+
 /* ---------------------------------------------------------------- wide screens */
 
 /* The map runs left to right there, so the bar sits under the castle instead of on the road. */
@@ -332,6 +380,12 @@ button { font-family: inherit; }
   .notice-kicker { font-size: 24px; }
   .notice-date { font-size: 11px; }
   .notice-text { font-size: 13px; }
+  .notice-twist { font-size: 12px; }
+  .notice-twist span { font-size: 14px; }
+  .preview { max-width: 420px; padding: 7px 10px; }
+  .preview-foe { font-size: 14px; }
+  .preview-news { font-size: 11px; }
+  .oil { font-size: 15px; }
   .notice-stats { font-size: 10px; }
   .notice-stats span { font-size: 22px; }
   .scroll { width: 400px; padding: 26px 26px 20px; }

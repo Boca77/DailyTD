@@ -1,10 +1,10 @@
 import type { LitCanvas } from './pixel';
 import { fireball } from './enemies';
-import { arrow, magicBolt, iceShard } from './projectiles';
+import { arrow, magicBolt, iceShard, oilPot } from './projectiles';
 import { indexedFrame, type IndexedSheet } from './imported';
 import { LOOKS, walkerFrame, type Walker } from './warband';
 import { PAD, heroFrame, type HeroLevel } from './heroes';
-import type { DefType, EnemyType } from '../game/config';
+import type { DefType, EnemyType, Look } from '../game/config';
 import { ARCHER_IDLE } from './generated/archer_idle';
 import { ARCHER_ATTACK } from './generated/archer_attack';
 import { ATTACK_MS } from '../game/game';
@@ -33,8 +33,8 @@ function generated(id: string, kind: Kind, sheet: IndexedSheet, frameMs: number,
   return { id, kind, frames: sheet.frames.length, frameMs, anchorY, draw: (f) => indexedFrame(sheet, f) };
 }
 
-/** Sprite id of an enemy; walking ones come in several looks, spread over a crowd by unit number. */
-export const enemySprite = (type: EnemyType, unit = 0) => { const k = type === 'dragon' ? 0 : (unit * 7 + (unit >> 2)) % LOOKS; return k ? `${type}_${k + 1}` : type; };
+/** Sprite id of an enemy in one of its looks; some looks come with a trait (TRAITS in config). */
+export const enemySprite = (type: EnemyType, look: Look = 0) => (look && type !== 'dragon' ? `${type}_${look + 1}` : type);
 
 /** A walking enemy in all its looks. */
 function warband(type: Walker, sheet: IndexedSheet, frameMs: number): SpriteDef[] {
@@ -44,14 +44,16 @@ function warband(type: Walker, sheet: IndexedSheet, frameMs: number): SpriteDef[
   }));
 }
 
-/** Sprite id of a hero at a level (0-based): archer, archer_2, archer_3, archer_attack_2 ... */
+/** Which outfit a hero wears. */
+export const outfit = (level: 0 | 1 | 2, path: 0 | 1 = 0): HeroLevel => (level === 2 && path ? 3 : level);
+/** Sprite id of a hero in an outfit: archer, archer_2, archer_3, archer_4 (other training), archer_attack_2 ... */
 export const heroSprite = (type: DefType, level: HeroLevel, attacking = false) => `${type}${attacking ? '_attack' : ''}${level ? `_${level + 1}` : ''}`;
 
-/** A hero at all three levels. `pose` says where its gear sits on this sheet. */
+/** A hero in all outfits. `pose` says where its gear sits on this sheet. */
 function hero(type: DefType, attacking: boolean, pose: string, sheet: IndexedSheet, frameMs: number): SpriteDef[] {
   return [
     generated(heroSprite(type, 0, attacking), 'defender', sheet, frameMs),
-    ...([1, 2] as const).map((lv): SpriteDef => ({
+    ...([1, 2, 3] as const).map((lv): SpriteDef => ({
       id: heroSprite(type, lv, attacking), kind: 'defender', frames: sheet.frames.length, frameMs, anchorY: sheet.anchorY + PAD.top,
       draw: (f) => heroFrame(type, pose, sheet, lv, f),
     })),
@@ -79,4 +81,5 @@ export const SPRITES: SpriteDef[] = [
   { id: 'magicBolt', kind: 'projectile', frames: 2, frameMs: 100, draw: magicBolt },
   { id: 'iceShard', kind: 'projectile', frames: 1, frameMs: 1000, draw: () => iceShard() },
   { id: 'fireball', kind: 'projectile', frames: 2, frameMs: 100, draw: fireball },
+  { id: 'pot', kind: 'projectile', frames: 2, frameMs: 110, draw: oilPot },
 ];

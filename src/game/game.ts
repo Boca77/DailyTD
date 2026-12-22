@@ -2,11 +2,12 @@
 // both read from this object. Positions are ground coordinates on the map plus a height
 // `z` above the ground, all in world px and ms, so any view of the map can draw them.
 import {
-  CYCLOPS_STUN, DEFENDERS, DRAGON_FIRE, ENEMIES, KEEP_HP, SELL_REFUND, START_GOLD, WAVE_COUNT,
-  type DefType, type EnemyType,
+  CURSE, CYCLOPS_STUN, DEFENDERS, DRAGON_FIRE, ENEMIES, FREEZE_REST, KEEP_HP, MIN_DAMAGE, OIL, PACK, PLATE_ARMOR, SELL_REFUND, SPRINT, SPLASH_SHARE, START_GOLD, WAVE_COUNT, toughness, waveGold,
+  type DefLevel, type DefType, type EnemyType, type Look, type Trait,
 } from './config';
+import { PLAIN, type Twist } from './twists';
 import { generateLayout, pointOnPath, type Layout } from './layout';
-import { generateWaves, type Wave } from './waves';
+import { generateWaves, type Spawn, type Wave } from './waves';
 
 export type Phase = 'ready' | 'build' | 'wave' | 'won' | 'lost';
 
@@ -27,36 +28,51 @@ export type Enemy = {
   /** walking direction on the map */
   dx: number; dy: number; flying: boolean;
   slowUntil: number; slowAmt: number; nextAbility: number; offset: number; hitUntil: number;
+  look: Look; trait: Trait | null;
+  /** iron plate still whole */
+  plated: boolean;
+  sprintUntil: number; frozenUntil: number; curseUntil: number;
+  /** walking faster because a wolf orc is near */
+  urged: boolean;
 };
 export type Defender = {
   id: number; spot: number; type: DefType; level: 0 | 1 | 2;
+  /** training chosen at the third level */
+  path: 0 | 1;
   x: number; y: number; cd: number;
   /** direction the defender faces on the map */
   dx: number; dy: number; attackUntil: number; stunUntil: number;
   invested: number; offset: number;
 };
 export type Shot = {
-  id: number; kind: 'arrow' | 'magicBolt' | 'iceShard' | 'fireball';
+  id: number; kind: 'arrow' | 'magicBolt' | 'iceShard' | 'fireball' | 'pot';
   x: number; y: number; z: number; targetEnemy?: number; targetDef?: number; tx: number; ty: number; tz: number;
   /** distance to the target when fired */
   d0: number;
   dmg: number; magic: boolean; splash: number; slow: number; slowMs: number; speed: number;
+  pierce: number; curseMs: number; freezeMs: number;
 };
+/** Burning oil on the road. */
+export type Fire = { id: number; x: number; y: number; r: number; t0: number; until: number };
 export type Effect = {
-  id: number; kind: 'hit' | 'death' | 'coin' | 'smash' | 'keep'; x: number; y: number; z: number; t0: number; color: string;
+  id: number; kind: 'hit' | 'death' | 'coin' | 'smash' | 'keep' | 'clang' | 'break' | 'oil'; x: number; y: number; z: number; t0: number; color: string;
   /** gold earned (coin) */
   value?: number;
   /** who died (death) */
   enemy?: EnemyType;
-  /** its unit number, which decides its look */
-  unit?: number;
+  look?: Look;
 };
+
+/** A shot that does nothing special. */
+const PLAIN_HIT = { dmg: 0, magic: true, splash: 0, slow: 0, slowMs: 0, pierce: 0, curseMs: 0, freezeMs: 0 };
 
 export type Result = { won: boolean; score: number; wave: number; hp: number; kills: number; breakdown: [string, number][] };
 
 export type Snapshot = {
   phase: Phase; gold: number; hp: number; score: number; wave: number; waveCount: number;
   enemiesLeft: number; speed: number; result: Result | null; selectedSpot: number | null; version: number;
+  /** seconds until the oil is hot again, 0 when ready */
+  oilWait: number; aiming: boolean;
 };
 
 export class Game {
@@ -75,19 +91,24 @@ export class Game {
   defenders: Defender[] = [];
   shots: Shot[] = [];
   effects: Effect[] = [];
+  fires: Fire[] = [];
+  /** ms until the castle can throw oil again; runs only during waves */
+  oilCd = 0;
+  /** the player is choosing where the oil lands */
+  aiming = false;
   result: Result | null = null;
   selectedSpot: number | null = null;
 
-  private queue: { type: EnemyType; at: number }[] = [];
+  private queue: (Spawn & { at: number })[] = [];
   private nextId = 1;
   private version = 0;
   private snap: Snapshot | null = null;
   private listeners = new Set<() => void>();
   onFinish: ((r: Result) => void) | null = null;
 
-  constructor(seed: number) {
+  constructor(seed: number, readonly twist: Twist = PLAIN) {
     this.layout = generateLayout(seed);
-    this.waves = generateWaves(seed);
+    this.waves = generateWaves(seed, twist);
   }
 
   // ---------------------------------------------------------------- UI plumbing
@@ -103,6 +124,7 @@ export class Game {
         phase: this.phase, gold: this.gold, hp: this.hp, score: this.score, wave: this.wave, waveCount: WAVE_COUNT,
         enemiesLeft: this.enemies.length + this.queue.length, speed: this.speed, result: this.result,
         selectedSpot: this.selectedSpot, version: this.version,
+        oilWait: Math.ceil(this.oilCd / 1000), aiming: this.aiming,
       };
     }
     return this.snap;
@@ -118,7 +140,7 @@ export class Game {
   /** Fresh attempt on the same daily map. */
   startAttempt(): void {
     this.phase = 'build';
-    this.gold = START_GOLD;
+    this.gold = this.twist.startGold ?? START_GOLD;
     this.hp = KEEP_HP;
     this.score = 0;
     this.wave = 0;
@@ -128,6 +150,9 @@ export class Game {
     this.defenders = [];
     this.shots = [];
     this.effects = [];
+    this.fires = [];
+    this.oilCd = 0;
+    this.aiming = false;
     this.queue = [];
     this.result = null;
     this.selectedSpot = null;
@@ -138,7 +163,7 @@ export class Game {
     if (this.phase !== 'build') return;
     this.phase = 'wave';
     let at = this.time;
-    this.queue = this.waves[this.wave].spawns.map((s) => ({ type: s.type, at: (at += s.delay) }));
+    this.queue = this.waves[this.wave].spawns.map((s) => ({ ...s, at: (at += s.delay) }));
     this.changed();
   }
 
@@ -149,6 +174,7 @@ export class Game {
 
   select(spot: number | null): void {
     this.selectedSpot = spot;
+    this.aiming = false;
     this.changed();
   }
 
@@ -160,14 +186,52 @@ export class Game {
     return this.phase === 'build' || this.phase === 'wave';
   }
 
+  heroCost(type: DefType): number {
+    return Math.round((DEFENDERS[type].cost * (this.twist.heroCost ?? 1) * (this.twist.sale?.[type] ?? 1)) / 5) * 5;
+  }
+
+  /** What a hero can do at a level, with the day's twist worked in. */
+  statsAt(type: DefType, level: 0 | 1 | 2, path: 0 | 1 = 0): DefLevel {
+    const spec = DEFENDERS[type], lv = level === 2 ? spec.paths[path] : spec.levels[level];
+    return { ...lv, range: Math.round(lv.range * (this.twist.range ?? 1)), slowMs: (lv.slowMs ?? 0) * (this.twist.slowMs ?? 1) };
+  }
+  stats(d: Defender): DefLevel { return this.statsAt(d.type, d.level, d.path); }
+
+  setAiming(on: boolean): void {
+    this.aiming = on && this.phase === 'wave' && this.oilCd <= 0;
+    this.selectedSpot = null;
+    this.changed();
+  }
+
+  /** Nearest piece of road to a point, or null if the point is well off it. */
+  onRoad(x: number, y: number, reach = 44): { x: number; y: number } | null {
+    let best: { x: number; y: number } | null = null, d = reach;
+    for (const q of this.layout.path) { const k = Math.hypot(q.x - x, q.y - y); if (k < d) { d = k; best = q; } }
+    return best;
+  }
+
+  /** The castle throws a pot of boiling oil at the road. */
+  pourOil(x: number, y: number): boolean {
+    const p = this.onRoad(x, y), g = this.layout.gate;
+    if (!p || this.phase !== 'wave' || this.oilCd > 0) return false;
+    this.oilCd = OIL.every * (this.twist.oilEvery ?? 1);
+    this.aiming = false;
+    this.shots.push({
+      ...PLAIN_HIT, id: this.nextId++, kind: 'pot', x: g.x, y: g.y - 30, z: 60, tx: p.x, ty: p.y, tz: 0,
+      d0: Math.hypot(p.x - g.x, p.y - g.y + 30, 60), dmg: OIL.dmg, speed: 0.42,
+    });
+    this.changed();
+    return true;
+  }
+
   place(spot: number, type: DefType): boolean {
-    const spec = DEFENDERS[type];
-    if (!this.canAct() || this.defenderAt(spot) || this.gold < spec.cost) return false;
+    const cost = this.heroCost(type);
+    if (!this.canAct() || this.defenderAt(spot) || this.gold < cost) return false;
     const p = this.layout.spots[spot];
-    this.gold -= spec.cost;
+    this.gold -= cost;
     this.defenders.push({
-      id: this.nextId++, spot, type, level: 0, x: p.x, y: p.y, cd: 300, ...this.towardRoad(p),
-      attackUntil: 0, stunUntil: 0, invested: spec.cost, offset: (spot * 377) % 1000,
+      id: this.nextId++, spot, type, level: 0, path: 0, x: p.x, y: p.y, cd: 300, ...this.towardRoad(p),
+      attackUntil: 0, stunUntil: 0, invested: cost, offset: (spot * 377) % 1000,
     });
     this.selectedSpot = null;
     this.changed();
@@ -189,10 +253,11 @@ export class Game {
   }
 
   upgradeCost(d: Defender): number | null {
-    return d.level >= 2 ? null : DEFENDERS[d.type].upgradeCost[d.level as 0 | 1];
+    return d.level >= 2 ? null : Math.round((DEFENDERS[d.type].upgradeCost[d.level as 0 | 1] * (this.twist.upgradeCost ?? 1)) / 5) * 5;
   }
 
-  upgrade(spot: number): boolean {
+  /** `path` is the training to take when this is the step to the third level. */
+  upgrade(spot: number, path: 0 | 1 = 0): boolean {
     const d = this.defenderAt(spot);
     if (!d || !this.canAct()) return false;
     const cost = this.upgradeCost(d);
@@ -200,6 +265,7 @@ export class Game {
     this.gold -= cost;
     d.invested += cost;
     d.level = (d.level + 1) as 1 | 2;
+    if (d.level === 2) d.path = path;
     this.selectedSpot = null;
     this.changed();
     return true;
@@ -246,11 +312,12 @@ export class Game {
 
     // spawns
     while (this.queue.length && this.queue[0].at <= t) {
-      const { type } = this.queue.shift()!;
-      const spec = ENEMIES[type];
+      const { type, look, trait } = this.queue.shift()!;
+      const spec = ENEMIES[type], hp = Math.round(spec.hp * (type === 'dragon' ? this.twist.dragonHp ?? 1 : toughness(this.wave)));
       const e: Enemy = {
-        id: this.nextId++, type, s: 0, hp: spec.hp, maxHp: spec.hp, x: 0, y: 0, dx: 0, dy: -1, flying: spec.flying,
-        slowUntil: 0, slowAmt: 0, nextAbility: t + 2500, offset: Math.floor(Math.random() * 1000), hitUntil: 0,
+        id: this.nextId++, type, s: 0, hp, maxHp: hp, x: 0, y: 0, dx: 0, dy: -1, flying: spec.flying,
+        slowUntil: 0, slowAmt: 0, nextAbility: t + 2500, offset: (this.nextId * 397) % 1000, hitUntil: 0,
+        look, trait, plated: trait === 'plate', sprintUntil: 0, frozenUntil: 0, curseUntil: 0, urged: false,
       };
       this.placeEnemy(e);
       this.enemies.push(e);
@@ -258,10 +325,12 @@ export class Game {
     }
 
     // movement + abilities
+    const wolves = this.enemies.filter((e) => e.trait === 'pack');
     for (const e of this.enemies) {
-      const spec = ENEMIES[e.type];
-      const slow = t < e.slowUntil ? 1 - e.slowAmt : 1;
-      e.s += (spec.speed * slow * dt) / 1000;
+      e.urged = !e.flying && wolves.some((q) => Math.hypot(q.x - e.x, q.y - e.y) < PACK.radius);
+      if (t < e.frozenUntil) continue;
+      const pace = (t < e.slowUntil ? 1 - e.slowAmt : 1) * (e.urged ? PACK.speed : 1) * (t < e.sprintUntil ? SPRINT.speed : 1);
+      e.s += (ENEMIES[e.type].speed * (this.twist.speed?.[e.type] ?? 1) * pace * dt) / 1000;
       this.placeEnemy(e);
       if (e.type === 'cyclops' && t >= e.nextAbility) {
         e.nextAbility = t + CYCLOPS_STUN.every;
@@ -273,13 +342,14 @@ export class Game {
       }
       if (e.type === 'dragon' && t >= e.nextAbility) {
         e.nextAbility = t + DRAGON_FIRE.every;
-        const targets = this.defenders.filter((d) => Math.hypot(d.x - e.x, d.y - e.y) < DRAGON_FIRE.range);
+        // the best-trained hero it can reach, the same for every player
+        const targets = this.defenders.filter((d) => t >= d.stunUntil && Math.hypot(d.x - e.x, d.y - e.y) < DRAGON_FIRE.range).sort((a, b) => b.invested - a.invested || a.id - b.id);
         if (targets.length) {
-          const d = targets[Math.floor(Math.random() * targets.length)];
+          const d = targets[0];
           this.shots.push({
-            id: this.nextId++, kind: 'fireball', x: e.x, y: e.y, z: FLY_Z + 8, targetDef: d.id, tx: d.x, ty: d.y, tz: 24,
+            ...PLAIN_HIT, id: this.nextId++, kind: 'fireball', x: e.x, y: e.y, z: FLY_Z + 8, targetDef: d.id, tx: d.x, ty: d.y, tz: 24,
             d0: Math.hypot(d.x - e.x, d.y - e.y, FLY_Z - 16),
-            dmg: 0, magic: true, splash: 0, slow: 0, slowMs: 0, speed: 0.11,
+            speed: 0.11,
           });
         }
       }
@@ -301,26 +371,26 @@ export class Game {
     for (const d of this.defenders) {
       d.cd -= dt;
       if (t < d.stunUntil) continue;
-      const spec = DEFENDERS[d.type], lv = spec.levels[d.level];
-      let best: Enemy | null = null, bestProgress = -1;
-      for (const e of this.enemies) {
-        if (e.flying && !spec.hitsAir) continue;
-        if (Math.hypot(e.x - d.x, e.y - d.y) > lv.range) continue;
-        const progress = e.s / this.travel(e);
-        if (progress > bestProgress) { best = e; bestProgress = progress; }
-      }
-      if (!best) continue;
-      d.dx = best.x - d.x; d.dy = best.y - d.y;
+      const spec = DEFENDERS[d.type], lv = this.stats(d);
+      const seen = this.enemies.filter((e) => (!e.flying || spec.hitsAir) && Math.hypot(e.x - d.x, e.y - d.y) <= lv.range)
+        .map((e) => ({ e, k: e.s / this.travel(e) })).sort((a, b) => b.k - a.k);
+      if (!seen.length) continue;
+      // aim at whoever is furthest along
+      const first = seen[0].e;
+      d.dx = first.x - d.x; d.dy = first.y - d.y;
       if (d.cd > 0) continue;
       d.cd = lv.cooldown;
       d.attackUntil = t + ATTACK_MS;
-      const z = MUZZLE_Z[d.type], tz = CHEST_Z[best.type];
-      this.shots.push({
-        id: this.nextId++, kind: spec.shot, x: d.x, y: d.y, z, targetEnemy: best.id, tx: best.x, ty: best.y, tz,
-        d0: Math.hypot(best.x - d.x, best.y - d.y, tz - z),
-        dmg: lv.dmg, magic: spec.magic, splash: lv.splash ?? 0, slow: lv.slow ?? 0, slowMs: lv.slowMs ?? 0,
-        speed: spec.shot === 'magicBolt' ? 0.17 : 0.24,
-      });
+      for (let k = 0; k < (lv.arrows ?? 1); k++) {
+        const e = seen[Math.min(k, seen.length - 1)].e, z = MUZZLE_Z[d.type] - k * 5, tz = CHEST_Z[e.type];
+        this.shots.push({
+          id: this.nextId++, kind: spec.shot, x: d.x, y: d.y, z, targetEnemy: e.id, tx: e.x, ty: e.y, tz,
+          d0: Math.hypot(e.x - d.x, e.y - d.y, tz - z),
+          dmg: lv.dmg, magic: spec.magic, splash: lv.splash ?? 0, slow: lv.slow ?? 0, slowMs: lv.slowMs ?? 0,
+          pierce: lv.pierce ?? 0, curseMs: lv.curseMs ?? 0, freezeMs: lv.freezeMs ?? 0,
+          speed: spec.shot === 'magicBolt' ? 0.17 : 0.24,
+        });
+      }
     }
 
     // projectiles
@@ -347,23 +417,41 @@ export class Game {
         this.effect({ kind: 'hit', x: s.tx, y: s.ty, z: s.tz, color: '#ff8030' });
         continue;
       }
+      if (s.kind === 'pot') {
+        this.effect({ kind: 'oil', x: s.tx, y: s.ty, z: 0, color: '#ff8030' });
+        this.fires.push({ id: this.nextId++, x: s.tx, y: s.ty, r: OIL.radius, t0: t, until: t + OIL.ms * (this.twist.oilMs ?? 1) });
+        for (const e of this.enemies) if (!e.flying && Math.hypot(e.x - s.tx, e.y - s.ty) <= OIL.radius) this.hurt(e, OIL.dmg, true, 0);
+        continue;
+      }
       const color = s.kind === 'arrow' ? '#fffaf0' : s.kind === 'iceShard' ? '#9ce4f8' : '#f0a8ff';
       this.effect({ kind: 'hit', x: s.tx, y: s.ty, z: s.tz, color });
-      const victims = s.splash
-        ? this.enemies.filter((e) => !e.flying && Math.hypot(e.x - s.tx, e.y - s.ty) <= s.splash)
-        : this.enemies.filter((e) => e.id === s.targetEnemy);
+      const victims = this.enemies.filter((e) => e.id === s.targetEnemy || (s.splash > 0 && !e.flying && Math.hypot(e.x - s.tx, e.y - s.ty) <= s.splash));
       for (const e of victims) {
-        const armor = s.magic ? 0 : ENEMIES[e.type].armor;
-        e.hp -= Math.max(1, s.dmg - armor);
-        e.hitUntil = t + 90;
+        if (e.plated && s.magic) { e.plated = false; e.look = 0; this.effect({ kind: 'break', x: e.x, y: e.y, z: 24, color: '#9a9ea2' }); }
+        else if (e.plated && s.kind === 'arrow') this.effect({ kind: 'clang', x: e.x, y: e.y, z: s.tz, color: '#d8dce0' });
+        this.hurt(e, s.dmg * (e.id === s.targetEnemy ? 1 : SPLASH_SHARE), s.magic, s.pierce);
+        if (s.curseMs) e.curseUntil = t + s.curseMs;
+        if (e.trait === 'calm') continue;
+        const k = e.type === 'dragon' ? 0.5 : 1; // the boss shrugs off half the chill
         if (s.slow) {
-          const k = e.type === 'dragon' ? 0.5 : 1; // the boss shrugs off half the chill
           e.slowAmt = t < e.slowUntil ? Math.max(e.slowAmt, s.slow * k) : s.slow * k;
-          e.slowUntil = t + s.slowMs * k;
+          e.slowUntil = Math.max(e.slowUntil, t + s.slowMs * k);
         }
+        if (s.freezeMs && e.id === s.targetEnemy && e.type !== 'dragon' && t >= e.frozenUntil + FREEZE_REST) e.frozenUntil = t + s.freezeMs;
       }
     }
     this.shots = this.shots.filter((s) => s.speed > 0);
+
+    // burning oil
+    for (const f of this.fires) for (const e of this.enemies) {
+      if (!e.flying && Math.hypot(e.x - f.x, e.y - f.y) <= f.r) e.hp -= (OIL.perSecond * (t < e.curseUntil ? CURSE : 1) * dt) / 1000;
+    }
+    this.fires = this.fires.filter((f) => t < f.until);
+    if (this.oilCd > 0) {
+      const was = Math.ceil(this.oilCd / 1000);
+      this.oilCd = Math.max(0, this.oilCd - dt);
+      if (Math.ceil(this.oilCd / 1000) !== was) dirty = true;
+    }
 
     // deaths
     const dead = this.enemies.filter((e) => e.hp <= 0);
@@ -374,7 +462,7 @@ export class Game {
         this.score += spec.score;
         this.kills++;
         const z = e.flying ? FLY_Z : 0;
-        this.effect({ kind: 'death', x: e.x, y: e.y, z, color: '#ffffff', enemy: e.type, unit: e.id });
+        this.effect({ kind: 'death', x: e.x, y: e.y, z, color: '#ffffff', enemy: e.type, look: e.look });
         this.effect({ kind: 'coin', x: e.x, y: e.y, z: z + 26, color: '#ffe070', value: spec.gold });
       }
       const ids = new Set(dead.map((e) => e.id));
@@ -386,14 +474,23 @@ export class Game {
     // wave cleared
     if (!this.queue.length && !this.enemies.length) {
       this.score += 100 * (this.wave + 1);
-      this.gold += 20 + 5 * this.wave;
+      this.gold += Math.round(waveGold(this.wave) * (this.twist.waveGold ?? 1));
       this.wave++;
       if (this.wave >= WAVE_COUNT) { this.finish(true); return; }
       this.phase = 'build';
+      this.aiming = false;
+      this.fires = [];
       this.shots = [];
       dirty = true;
     }
     if (dirty) this.changed();
+  }
+
+  private hurt(e: Enemy, dmg: number, magic: boolean, pierce: number): void {
+    const armor = magic ? 0 : (e.plated ? PLATE_ARMOR : ENEMIES[e.type].armor) * (1 - pierce);
+    e.hp -= Math.max(MIN_DAMAGE, dmg - armor) * (this.time < e.curseUntil ? CURSE : 1);
+    e.hitUntil = this.time + 90;
+    if (e.trait === 'sprint') e.sprintUntil = this.time + SPRINT.ms;
   }
 
   /** How far this enemy travels before reaching the keep. */
@@ -425,6 +522,8 @@ export class Game {
     this.phase = won ? 'won' : 'lost';
     this.result = { won, score: this.score, wave: Math.min(this.wave + (won ? 0 : 1), WAVE_COUNT), hp: this.hp, kills: this.kills, breakdown };
     this.shots = [];
+    this.fires = [];
+    this.aiming = false;
     this.changed();
     this.onFinish?.(this.result);
   }

@@ -1,10 +1,11 @@
 import type { Daily } from '../game/daily';
 import type { DayRecord } from '../game/storage';
 import { loadStats } from '../game/storage';
+import type { Twist } from '../game/twists';
 
-type Props = { daily: Daily; record: DayRecord; triesLeft: number };
+type Props = { twist: Twist; daily: Daily; record: DayRecord; triesLeft: number };
 
-export function Notice({ daily, record, triesLeft }: Props) {
+export function Notice({ twist, daily, record, triesLeft }: Props) {
   const stats = loadStats();
   const date = new Date(daily.key + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
   return (
@@ -12,8 +13,9 @@ export function Notice({ daily, record, triesLeft }: Props) {
       <div className="notice-kicker">Siege #{daily.siege}</div>
       <div className="notice-date">{date}</div>
       <p className="notice-text">
-        Goblins, orcs and cyclopes march on the keep. Hold out for 10 waves. A dragon comes last.
+        Goblins, orcs and cyclopes march on the keep. Hold out for 10 waves. A dragon comes last, and only archers and ice wizards can reach it.
       </p>
+      {twist.name && <div className="notice-twist"><span>Today: {twist.name}</span>{twist.text}</div>}
       <div className="notice-stats">
         <div><span>{triesLeft}</span>tries left</div>
         <div><span>{record.best.toLocaleString()}</span>best today</div>
