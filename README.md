@@ -15,6 +15,8 @@ See [docs/DESIGN.md](docs/DESIGN.md) for the design.
 - `src/game/`: game rules: daily seed, map layout, waves, combat, saved tries
 - `src/art/`: art drawn in code (castle, trees, buildings) and `generated/` characters. `scripts/make-sprites.sh` rebuilds the characters from `art/raw/`
 - `src/render/`: canvas renderer: `view.ts` (turns and zooms the map to fit), `world.ts` (plants the scenery), `life.ts` (sheep, birds, smoke), `fx.ts` (sparks, gold numbers), lighting moods, units
+- `src/audio/`: sounds and music, made in code
+- `src/weather/`: the player's real weather (look and sound only); `netlify/edge-functions/geo.js` tells the game roughly where they are
 - `src/ui/`: React HUD, build menu, notice and results scroll
 
-Add `?time=day`, `?time=dusk` or `?time=night` to the URL to preview a lighting mood.
+Add `?time=day`, `?time=dusk` or `?time=night` to the URL to preview a lighting mood, and `?weather=rain` (cloudy, storm, snow, fog, clear) to preview the weather.

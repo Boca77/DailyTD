@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Game, Snapshot } from '../game/game';
 import { msUntilMidnight } from '../game/daily';
+import { finishTip, tipFor } from './guide';
 import { WavePreview } from './WavePreview';
 
 type Torch = { on: boolean; toggle: () => void };
@@ -57,6 +58,23 @@ function OilButton({ game, wait, aiming }: { game: Game; wait: number; aiming: b
   );
 }
 
+/** A tip stays until its moment has passed or the player closes it. */
+function Tip({ game }: { game: Game }) {
+  const [, redraw] = useState(0), tip = tipFor(game), last = useRef<string | null>(null);
+  const id = tip?.id ?? null;
+  useEffect(() => {
+    if (last.current && last.current !== id) finishTip(last.current);
+    last.current = id;
+  }, [id]);
+  if (!tip) return null;
+  return (
+    <div className="tip">
+      <span>{tip.text}</span>
+      <button onClick={() => { finishTip(tip.id); redraw((n) => n + 1); }} aria-label="Close tip">✕</button>
+    </div>
+  );
+}
+
 function useCountdown(active: boolean): string {
   const [ms, setMs] = useState(msUntilMidnight());
   useEffect(() => {
@@ -95,7 +113,6 @@ export function BottomBar({ game, snap, triesLeft, onStart, onReplay, torch, her
   } else if (snap.phase === 'build') {
     content = (
       <>
-        {snap.wave === 0 && game.defenders.length === 0 && <div className="bar-hint">Tap a glowing spot to place a defender</div>}
         <WavePreview game={game} wave={snap.wave} version={snap.version} />
         {!snap.offer && <div className="bar-row">
           <button className="action" onClick={() => { game.select(null); game.startWave(); }}>
@@ -125,6 +142,7 @@ export function BottomBar({ game, snap, triesLeft, onStart, onReplay, torch, her
   }
   return (
     <div className="bottom-bar" onPointerDown={(e) => e.stopPropagation()}>
+      <Tip game={game} />
       {content}
     </div>
   );

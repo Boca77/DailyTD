@@ -2,9 +2,9 @@ import type { Snapshot } from '../game/game';
 import { KEEP_HP } from '../game/config';
 import type { Twist } from '../game/twists';
 
-type Props = { snap: Snapshot; triesLeft: number; siege: number; twist: Twist };
+type Props = { sound: { on: boolean; toggle: () => void }; snap: Snapshot; triesLeft: number; siege: number; twist: Twist };
 
-export function Hud({ snap, triesLeft, siege, twist }: Props) {
+export function Hud({ sound, snap, triesLeft, siege, twist }: Props) {
   const inGame = snap.phase !== 'ready';
   return (
     <div className="hud" onPointerDown={(e) => e.stopPropagation()}>
@@ -29,9 +29,17 @@ export function Hud({ snap, triesLeft, siege, twist }: Props) {
           </span>
         )}
       </div>
-      <div className="panel right">
-        <span className="panel-label">Score</span>
-        <span className="panel-value score">{snap.score.toLocaleString()}</span>
+      <div className="hud-right">
+        <div className="panel right">
+          <span className="panel-label">Score</span>
+          <span className="panel-value score">{snap.score.toLocaleString()}</span>
+        </div>
+        <button className="sound" onClick={sound.toggle} aria-pressed={sound.on} aria-label={sound.on ? 'Turn sound off' : 'Turn sound on'} title={sound.on ? 'Sound on' : 'Sound off'}>
+          <svg viewBox="0 0 13 11" width="26" height="22" shapeRendering="crispEdges" aria-hidden>
+            <path fill="currentColor" d="M1 4h2v3H1zM3 3h1v5H3zM4 2h1v7H4zM5 1h1v9H5z" />
+            {sound.on ? <path fill="currentColor" d="M8 4h1v3H8zM10 2h1v1h1v5h-1v1h-1V8h1V3h-1z" /> : <path fill="#c8603c" d="M8 3h1v1H8zM9 4h1v1H9zM10 5h1v1h-1zM11 6h1v1h-1zM11 3h1v1h-1zM10 4h1v1h-1zM9 6h1v1H9zM8 7h1v1H8z" />}
+          </svg>
+        </button>
       </div>
     </div>
   );

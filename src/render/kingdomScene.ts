@@ -12,7 +12,10 @@ import { CASTLE, castle, prepareCastle } from '../art/scenery';
 import { AURA, KNIGHT, PACK } from '../game/config';
 import { ATTACK_MS, FLY_Z, type Defender, type Effect, type Enemy, type Game, type Shot } from '../game/game';
 import { roadDistance, type Pt } from '../game/layout';
+import type { SoundName } from '../audio/synth';
+import type { Weather } from '../weather/weather';
 import { Fx } from './fx';
+import { WeatherLayer } from './weatherLayer';
 import { Relief } from './relief';
 import { Life, buildLifeArt, type LifeArt } from './life';
 import { paintCloud, paintCloudShadow, paintSky, type Mood } from './sky';
@@ -91,6 +94,7 @@ export class KingdomScene {
   private cloudShadows: { x: number; y: number; v: number; img: Img }[] = [];
   private motes: Mote[] = [];
   private flakes: Mote[] = [];
+  private sky = new WeatherLayer();
   private lightDiscs = new Map<string, Img>();
   /** which way each unit looks; kept while it walks straight up or down the screen */
   private facing = new WeakMap<object, boolean>();
@@ -106,6 +110,8 @@ export class KingdomScene {
   torch = false;
   /** Called after the view changes, so the UI can move what it pins to the map. */
   onLayout: (() => void) | null = null;
+  /** Called for shots, blows and thunder; `pan` runs from -1 (left) to 1 (right). */
+  onSound: ((name: SoundName, pan: number) => void) | null = null;
   private cursor: { x: number; y: number } | null = null;
   /** Un-darkened copy of the scene under the torch, captured before the night tint. */
   private torchBuf = document.createElement('canvas');
@@ -137,6 +143,11 @@ export class KingdomScene {
     release(this.torchBuf);
     for (const d of this.lightDiscs.values()) release(d);
     this.lightDiscs.clear();
+  }
+
+  setWeather(w: Weather): void {
+    // on a winter day rain comes down as snow
+    this.sky.kind = this.land.snow && (w === 'rain' || w === 'storm') ? 'snow' : w;
   }
 
   /** Which defender spot (if any) is under this client (CSS) point. */
@@ -401,6 +412,7 @@ export class KingdomScene {
       if (f.x < -2) f.x = W + 1;
     }
     this.life.update(dt, this.fx);
+    if (this.sky.update(dt, W, H, this.groundTop)) this.onSound?.('thunder', 0);
   }
 
   /** On-screen position of a shot. It leaves from the hand or bow, not the middle of the body. */
@@ -422,11 +434,11 @@ export class KingdomScene {
   private sparks(): void {
     const { game: g, fx } = this;
     let top = this.seen;
-    for (const e of g.effects) if (e.id > this.seen) { this.spark(e); top = Math.max(top, e.id); }
+    for (const e of g.effects) if (e.id > this.seen) { this.spark(e); this.hear(EFFECT_SOUND[e.kind], e, e); top = Math.max(top, e.id); }
     for (const s of g.shots) {
       const p = this.shotAt(s);
       const fresh = s.id > this.seen;
-      if (fresh) top = Math.max(top, s.id);
+      if (fresh) { top = Math.max(top, s.id); if (s.kind !== 'sword') this.hear(s.kind, s); }
       if (s.kind === 'magicBolt') {
         if (fresh) fx.burst(p.x, p.y, 10, 34, 320, ['#ffe8ff', '#f0a8ff', '#8a48d0'], { lit: true, size: 2 });
         fx.add(p.x + (Math.random() - 0.5) * 4, p.y + (Math.random() - 0.5) * 4, 0, 0, 360, ['#f0a8ff', '#c070f0', '#5a2ea0'], { lit: true, size: 2 });
@@ -460,6 +472,13 @@ export class KingdomScene {
       if (Math.random() < heavy) { const p = this.at(e); fx.add(p.x + (Math.random() - 0.5) * 12, p.y, (Math.random() - 0.5) * 8, -7, 480, ['#d8c8a4', '#b8a484'], { size: 2, fade: true }); }
       if (g.time < e.slowUntil && Math.random() < 0.15) { const p = this.at(e); fx.add(p.x + (Math.random() - 0.5) * 16, p.y - Math.random() * 26, 0, 12, 500, ['#ffffff', '#9ce4f8']); }
     }
+  }
+
+  private hear(name: SoundName | null, at: Pt, e?: Effect): void {
+    if (e?.kind === 'hit' && e.color === '#f0a8ff') name = 'blast';
+    if (e?.kind === 'hit' && e.color === '#ff8030') name = 'smash';
+    if (e?.kind === 'death' && (e.enemy === 'dragon' || e.enemy === 'warlord' || e.enemy === 'cyclops')) name = 'bigDeath';
+    if (name) this.onSound?.(name, (this.flat(at).x / this.cam.W) * 1.4 - 0.7);
   }
 
   private spark(e: Effect): void {
@@ -518,6 +537,7 @@ export class KingdomScene {
 
     c.drawImage(this.skyImg, 0, 0);
     for (const cl of this.clouds) c.drawImage(cl.img, Math.round(cl.x), cl.y);
+    this.sky.drawSky(c, W, this.groundTop + 6, this.mood);
     // the ground hides the lower part of clouds that hang behind the hills
     c.drawImage(this.terrainImg, 0, 0);
     this.life.drawGround(c, t);
@@ -559,7 +579,7 @@ export class KingdomScene {
       const k = (g.time - fx.t0) / 600, p = this.at(fx);
       if (k < 1) ring(c, p.x, p.y, 8 + k * 42, 4 + k * 20, `rgba(236,214,164,${0.9 - k * 0.9})`, 0, 1);
     }
-    c.globalAlpha = this.mood === 'dusk' ? 0.12 : 0.17;
+    c.globalAlpha = this.sky.overcast ? 0.05 : this.mood === 'dusk' ? 0.12 : 0.17;
     c.globalCompositeOperation = 'multiply';
     for (const cl of this.cloudShadows) c.drawImage(cl.img, Math.round(cl.x), cl.y);
     c.globalCompositeOperation = 'source-over';
@@ -943,9 +963,13 @@ export class KingdomScene {
     c.globalCompositeOperation = 'source-over';
     c.fillStyle = mood === 'night' ? 'rgba(150,168,196,0.75)' : 'rgba(244,247,246,0.9)';
     for (const f of this.flakes) c.fillRect(Math.round(f.x), Math.round(f.y), f.vy > 23 ? 2 : 1, f.vy > 23 ? 2 : 1);
+    this.sky.drawFront(c, W, H, this.groundTop, mood);
     c.drawImage(this.vignetteImg, 0, 0);
   }
 }
+
+/** Most effects are heard under their own name. */
+const EFFECT_SOUND: Record<Effect['kind'], SoundName> = { hit: 'hit', death: 'death', coin: 'coin', smash: 'smash', keep: 'keep', clang: 'clang', break: 'break', oil: 'oil', blow: 'blow', fall: 'fall', guard: 'guard' };
 
 /** Torch capture size (view px); the lit circle flickers inside it. */
 const TORCH_R = 66;

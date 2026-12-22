@@ -104,7 +104,7 @@ Generated from the seed and checked for playability:
 - **Road:** winds towards the keep in wide bends, like a river. The heading swings from side to side as a sine, so no turn is sharp (the tightest radius is about 60 map units, against a road 20 wide).
 - **Hills:** the road climbs to a crest between bends and dips in them (`Layout.hills`). `src/render/relief.ts` lifts the ground and everything on it; raised road rests on a stone bank, sunken road runs in a cut, slopes are lit from the upper left. Height also counts in the rules, always taken from the map and never from the screen, so tall and wide screens play the same: enemies walk slower uphill and faster downhill (`HILL.climb`), and heroes on high ground reach 15% farther. Those spots (2 to 7 a day) carry two gold chevrons.
 - **Tower plots:** 8–14 fixed plots next to the road. Tiles that see the most of the road get priority, so plot placement is part of the daily puzzle.
-- **Daily twist (one per day, same for everyone):** one extra rule, listed in `src/game/twists.ts`. Every fifth day has the twist of that day's season (dry heat, thick fog, hard frost, fresh recruits); the days between take turns with goblin rush, lean treasury, two dragons and iron legion. A twist gives something and takes something, so no day is much easier. It stands on the parchment before the siege and under the wave counter. While developing, `?twist=<id>` shows another one.
+- **Daily twist (one per day, same for everyone):** one extra rule, listed in `src/game/twists.ts`. Every fifth day has the twist of that day's season (dry heat, thick fog, hard frost, fresh recruits); the days between take turns with goblin rush, lean treasury, two dragons and iron legion. A twist gives something and takes something, so no day is much easier: over 100 sieges each, the careful bot wins between about 45% and 60% on every one of them. Goblins pay the most gold for their strength, so a day with more of them must pay less elsewhere. It stands on the parchment before the siege and under the wave counter. While developing, `?twist=<id>` shows another one.
 - **Checks:** reject and regenerate if the road is too short or too long, or if there are too few plots.
 
 ---
@@ -172,24 +172,25 @@ Losing still scores everything earned up to that point, so every try counts towa
 ## 9. Weather and time of day
 
 - **Location:**
-  1. Approximate location from IP lookup, with no permission prompt (city-level).
-  2. Optional precise location from GPS (`navigator.geolocation`), offered behind a small "📍 use my location" button.
-  3. If both fail, use a fallback: clear sky and the device clock for time of day.
-- **Weather:** Open-Meteo `current` API (free, no key): `weather_code`, `is_day`, `temperature_2m`, `wind_speed_10m`.
+  1. Rough place from our own `/geo` (`netlify/edge-functions/geo.js`): Netlify already knows it from the request, so there is no permission prompt and no other location service.
+  2. If anything fails: clear sky. Time of day always comes from the device clock.
+  3. Not built: precise location from GPS behind a button.
+- **Weather:** Open-Meteo `current` API (free, no key): only `weather_code` is asked for.
 - **Mapping:**
 
 | Condition | Scene |
 |---|---|
 | Clear | Sun, light shimmer, birds |
 | Cloudy | More or darker clouds, flat lighting |
-| Rain / drizzle | Rain particles across the whole page, puddles, darker tint |
-| Thunderstorm | Rain plus lightning flashes |
-| Snow | Snow particles, white overlay on tiles |
-| Fog | Drifting fog layers over the world and the UI |
+| Rain / drizzle | Rain and splashes, grey sky, darker tint; falls as snow on a winter land |
+| Thunderstorm | Heavier rain, thunder, one soft swell of light every 11–25 s (none with reduced motion) |
+| Snow | Snowflakes, grey sky |
+| Fog | Drifting mist, thick at the horizon and thin over the road |
 | Night (`is_day = 0`) | Dark blue tint, lit torches and windows, stars |
 
+- **Code:** `src/weather/weather.ts` finds it, `src/render/weatherLayer.ts` draws it over the finished scene. Preview with `?weather=rain` (cloudy, storm, snow, fog, clear).
 - **Gameplay effect:** none. Weather is visual only, to keep things fair.
-- **Privacy:** coordinates are rounded to about 0.1° and never stored. Only the resulting weather code is cached for 30 minutes.
+- **Privacy:** coordinates are rounded to about 0.1° and never stored. Only the kind of weather is cached for 30 minutes.
 
 ---
 
@@ -232,7 +233,12 @@ src/
 
 ---
 
-## 12. Milestones
+## 12. Sound and first steps
+
+- **Sound** (`src/audio/`): made in code from waves and noise, no files. `synth.ts` holds every sound, `music.ts` writes a tune from the day's seed (drums join during a wave), `sound.ts` plays them. Browsers allow sound only after the first tap. The same sound has a least gap between two plays, so a crowd never turns into a roar.
+- **Tips** (`src/ui/guide.ts`): seven one-line tips, each shown once at the moment it matters, then remembered in the browser. A new rule needs a new tip or a line in the wave preview.
+
+## 13. Milestones
 
 1. **M0 — Skeleton:** Vite + React + TS app, full-window canvas, iso projection, placeholder tiles, CRT overlay.
 2. **M1 — Daily map:** seeded generation of the road, plots and region from the date.
@@ -242,11 +248,11 @@ src/
 6. **M5 — Feel:** in-world UI polish, camera transitions, sound, mobile tuning.
 7. **M6 — Art:** replace placeholders with final sprites.
 
-## 13. Decisions
+## 14. Decisions
 
 - Daily reset at the player's local midnight (like Wordle).
-- Chiptune music on by default, with a mute toggle in the corner.
+- Music on by default, with a mute button in the corner. A quiet lute and flute instead of chiptune, to fit the painted look.
 
-## 14. Open questions
+## 15. Open questions
 
 - Should the share card use emoji wave squares, or a small screenshot?

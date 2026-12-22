@@ -6,6 +6,8 @@ import { PLAIN, TWISTS, twistFor, type Twist } from './game/twists';
 import { today } from './game/daily';
 import { TRIES_PER_DAY } from './game/config';
 import { beginAttempt, finishAttempt, loadDay, type DayRecord } from './game/storage';
+import { sound } from './audio/sound';
+import { findWeather, knownWeather, type Weather } from './weather/weather';
 import { Hud } from './ui/Hud';
 import { BottomBar } from './ui/BottomBar';
 import { BuildMenu } from './ui/BuildMenu';
@@ -13,7 +15,7 @@ import { Notice } from './ui/Notice';
 import { Reward } from './ui/Reward';
 import { Results } from './ui/Results';
 
-/** Mood from ?time=day|dusk|night, otherwise from the local clock. Weather will refine this. */
+/** Mood from ?time=day|dusk|night, otherwise from the local clock. */
 function currentMood(): Mood {
   const q = new URLSearchParams(window.location.search).get('time');
   if (q === 'day' || q === 'dusk' || q === 'night') return q;
@@ -41,6 +43,10 @@ export function App() {
   const [record, setRecord] = useState<DayRecord>(() => loadDay(daily.key));
   const mood = useMemo(currentMood, []);
   const land = useMemo(() => currentLand(daily.siege), [daily.siege]);
+  const [weather, setWeather] = useState<Weather>(() => knownWeather() ?? 'clear');
+  const weatherRef = useRef(weather);
+  weatherRef.current = weather;
+  const [soundOn, setSoundOn] = useState(sound.on);
   const [torch, setTorch] = useState(false);
   const torchRef = useRef(torch);
   torchRef.current = torch;
@@ -61,12 +67,31 @@ export function App() {
 
   useEffect(() => {
     const scene = new KingdomScene(canvasRef.current!, game, mood, land);
+    scene.setWeather(weatherRef.current);
+    scene.onSound = (name, pan) => sound.play(name, pan);
     scene.torch = torchRef.current; // a rebuilt scene keeps the torch as the button shows it
     sceneRef.current = scene;
     scene.onLayout = () => setLayouts((n) => n + 1);
     scene.start();
     return () => scene.stop();
   }, [game, mood, land]);
+
+  useEffect(() => {
+    const quiet = sound.follow(game), disarm = sound.arm(daily.seed);
+    return () => { quiet(); disarm(); };
+  }, [game, daily.seed]);
+
+  useEffect(() => {
+    let live = true;
+    void findWeather().then((w) => { if (live) setWeather(w); });
+    return () => { live = false; };
+  }, []);
+
+  useEffect(() => {
+    sceneRef.current?.setWeather(weather);
+    const wet = weather === 'storm' ? 1.4 : weather === 'rain' && !land.snow ? 1 : 0;
+    sound.setAir({ night: mood === 'night', rain: wet, wind: weather === 'storm' ? 1 : weather === 'snow' || land.snow ? 0.6 : weather === 'clear' ? 0.12 : 0.3, birds: !wet && !land.snow && weather !== 'snow' });
+  }, [weather, mood, land]);
 
   useEffect(() => {
     if (sceneRef.current) sceneRef.current.torch = torch;
@@ -118,8 +143,8 @@ export function App() {
     >
       <canvas ref={canvasRef} className="world-canvas" />
       <div className="crt" aria-hidden />
-      <Hud snap={snap} triesLeft={bannersUp} siege={daily.siege} twist={twist} />
-      {snap.phase === 'ready' && <Notice twist={twist} daily={daily} record={record} triesLeft={triesLeft} />}
+      <Hud sound={{ on: soundOn, toggle: () => { sound.setOn(!soundOn); setSoundOn(!soundOn); } }} snap={snap} triesLeft={bannersUp} siege={daily.siege} twist={twist} />
+      {snap.phase === 'ready' && <Notice weather={weather} twist={twist} daily={daily} record={record} triesLeft={triesLeft} />}
       {anchor && snap.selectedSpot !== null && <BuildMenu game={game} spot={snap.selectedSpot} gold={snap.gold} anchor={anchor} />}
       {(snap.phase === 'won' || snap.phase === 'lost') && snap.result && (
         <Results result={snap.result} record={record} daily={daily} triesLeft={triesLeft} onRetry={startAttempt} onReplay={replay} practice={practice} />
