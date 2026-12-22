@@ -84,7 +84,7 @@ export const DEFENDERS: Record<DefType, DefSpec> = {
 /** Share of the damage a blast does around its target. */
 export const SPLASH_SHARE = 0.6;
 /** Enemies toughen from the fourth wave on, faster from the seventh to the tenth (wave counts from 0). */
-export const toughness = (wave: number): number => 1 + 0.24 * Math.max(0, wave - 2) + 0.6 * Math.max(0, Math.min(wave, 9) - 5) + 0.3 * Math.max(0, wave - 9);
+export const toughness = (wave: number): number => 1 + 0.255 * Math.max(0, wave - 2) + 0.63 * Math.max(0, Math.min(wave, 9) - 5) + 0.3 * Math.max(0, wave - 9);
 /** Damage a hit always does, however thick the armour. */
 export const MIN_DAMAGE = 0.4;
 /** Extra damage taken while cursed. */

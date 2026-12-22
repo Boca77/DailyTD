@@ -1,5 +1,7 @@
 // Short-lived sparks, smoke, embers and floating numbers, in view px.
 type P = { x: number; y: number; vx: number; vy: number; g: number; age: number; life: number; size: number; colors: readonly string[]; fade: boolean };
+/** A ring of pressure along the ground, or the bright path of a blade. */
+type Sweep = { x: number; y: number; r: number; flat: number; from: number; span: number; age: number; life: number; colors: readonly string[] };
 type Label = { x: number; y: number; text: string; age: number; color: string };
 
 const MAX = 420;
@@ -17,11 +19,12 @@ export class Fx {
   /** sparks and magic, drawn after the lighting so they shine */
   private bright: P[] = [];
   private labels: Label[] = [];
+  private sweeps: Sweep[] = [];
   private shakeLeft = 0;
   private shakeAmp = 0;
   private readonly calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
-  clear(): void { this.dull = []; this.bright = []; this.labels = []; this.shakeLeft = 0; }
+  clear(): void { this.dull = []; this.bright = []; this.labels = []; this.sweeps = []; this.shakeLeft = 0; }
 
   add(x: number, y: number, vx: number, vy: number, life: number, colors: readonly string[], o: { g?: number; size?: number; lit?: boolean; fade?: boolean } = {}): void {
     const list = o.lit ? this.bright : this.dull;
@@ -38,8 +41,14 @@ export class Fx {
 
   label(x: number, y: number, text: string, color: string): void { this.labels.push({ x, y, text, age: 0, color }); }
 
+  /** Ring that runs outwards to radius `r`. */
+  wave(x: number, y: number, r: number, life: number, colors: readonly string[], flat = 0.55): void { this.sweeps.push({ x, y, r, flat, from: 0, span: Math.PI * 2, age: 0, life, colors }); }
+  /** Cut of a blade in front of a point, towards `way` (-1 left, 1 right). */
+  slash(x: number, y: number, r: number, way: number, life: number, colors: readonly string[]): void { this.sweeps.push({ x, y, r, flat: 0.9, from: way > 0 ? -1.9 : Math.PI + 1.9, span: way * 2.9, age: 0, life, colors }); }
+
   shake(amp: number, ms: number): void {
     if (this.calm) return;
+    if (this.shakeLeft > 0 && amp < this.shakeAmp) return;
     this.shakeAmp = amp; this.shakeLeft = Math.max(this.shakeLeft, ms);
   }
   offset(): [number, number] {
@@ -62,6 +71,8 @@ export class Fx {
       list.length = n;
     };
     step(this.dull); step(this.bright);
+    for (const w of this.sweeps) w.age += dt;
+    this.sweeps = this.sweeps.filter((w) => w.age < w.life);
     for (const l of this.labels) l.age += dt;
     this.labels = this.labels.filter((l) => l.age < LABEL_MS);
   }
@@ -76,6 +87,18 @@ export class Fx {
       if (p.fade) c.globalAlpha = 1;
     }
     if (!lit) return;
+    for (const w of this.sweeps) {
+      const k = w.age / w.life, whole = w.span > 6, n = Math.round(w.r * Math.abs(w.span) * 1.1);
+      c.fillStyle = w.colors[Math.min(w.colors.length - 1, Math.floor(k * w.colors.length))];
+      c.globalAlpha = whole ? 0.85 * (1 - k) : 1 - k * k;
+      for (let i = 0; i < n; i++) {
+        const q = i / n;
+        if (!whole && (q > k * 2.4 || q < k * 1.5 - 0.5)) continue; // the cut travels
+        const a = w.from + w.span * q, r = whole ? w.r * (1 - (1 - k) ** 2) : w.r, thick = whole ? 1 : q > k * 2.4 - 0.5 ? 2 : 1;
+        c.fillRect(Math.round(w.x + Math.cos(a) * r), Math.round(w.y + Math.sin(a) * r * w.flat), thick, thick);
+      }
+      c.globalAlpha = 1;
+    }
     for (const l of this.labels) {
       const k = l.age / LABEL_MS;
       c.globalAlpha = k > 0.7 ? (1 - k) / 0.3 : 1;

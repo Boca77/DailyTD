@@ -43,7 +43,7 @@ export function Results({ result, record, daily, triesLeft, onRetry, onReplay, p
     } catch { /* cancelled */ }
   };
   return (
-    <div className="results-backdrop" onPointerDown={(e) => e.stopPropagation()}>
+    <div className={`results-backdrop ${result.won ? 'won' : 'lost'}`} onPointerDown={(e) => e.stopPropagation()}>
       <div className="scroll">
         <div className="scroll-title">{result.won ? (result.heroic ? 'Heroic victory!' : 'Victory!') : 'The keep has fallen'}</div>
         <div className="scroll-sub">

@@ -9,12 +9,15 @@ import { rng } from '../art/pixel';
 import { arrow, iceShard } from '../art/projectiles';
 import { MILL_HUB, SAIL_C, SAIL_FRAMES, sails } from '../art/props';
 import { CASTLE, castle, prepareCastle } from '../art/scenery';
-import { AURA, KNIGHT, PACK } from '../game/config';
-import { ATTACK_MS, FLY_Z, type Defender, type Effect, type Enemy, type Game, type Shot } from '../game/game';
+import { CAST as SPELL } from '../art/cast';
+import { AURA, DEFENDERS, KNIGHT, PACK } from '../game/config';
+import { RAIN } from '../game/powers';
+import { ATTACK_MS, FALL_MS, FLY_Z, type Defender, type Effect, type Enemy, type Game, type Shot } from '../game/game';
 import { CASTLES, type CastleSize } from '../game/stage';
 import { RIVER_HALF, pointOnPath, roadDistance, type Pt } from '../game/layout';
 import type { SoundName } from '../audio/synth';
 import type { Weather } from '../weather/weather';
+import { LANDS, drawFall } from './fall';
 import { Fx } from './fx';
 import { WeatherLayer } from './weatherLayer';
 import { Relief } from './relief';
@@ -111,6 +114,15 @@ export class KingdomScene {
   private walked = new WeakMap<Defender, number>();
   /** how far each held enemy has stepped aside, so a crowd spreads over the road instead of hiding the knight */
   private aside = new WeakMap<Enemy, number>();
+  /** how far each enemy is pushed back by the last blows, in view px */
+  private pushed = new WeakMap<Enemy, Pt>();
+  /** ms of slow motion left, after a boss goes down */
+  private slowed = 0;
+  /** falls whose landing has been shown, and arrows that rain down */
+  private landed = new Set<number>();
+  private volleys: { x: number; y: number; t0: number; id: number }[] = [];
+  /** brief cold light over everything (winter bell) */
+  private chill = 0;
   /** newest effect and shot already given their sparks */
   private seen = 0;
 
@@ -169,7 +181,7 @@ export class KingdomScene {
       if (d < bestD) { bestD = d; best = i; }
     });
     // a knight can be tapped where he stands, on the road
-    for (const k of this.game.defenders) if (k.type === 'knight') {
+    for (const k of this.game.defenders) if (k.type === 'knight' && !k.leaves) {
       const s = this.at(this.standing(k)), d = Math.min(Math.hypot(x - s.x, (y - s.y) * 1.6), Math.hypot(x - s.x, (y - (s.y - 26)) * 0.95));
       if (d < bestD) { bestD = d; best = k.spot; }
     }
@@ -401,7 +413,9 @@ export class KingdomScene {
       return;
     }
     const step = Math.min(100, dt);
-    this.game.update(step);
+    this.slowed = Math.max(0, this.slowed - step);
+    this.chill = Math.max(0, this.chill - step / 700);
+    this.game.update(this.slowed ? step * 0.3 : step);
     for (const d of this.game.defenders) if (d.type === 'knight') {
       const far = Math.max(1, Math.hypot(d.post.x - d.x, d.post.y - d.y)), go = (this.resting(d) ? -1 : 1) * step * 0.06 * this.game.speed;
       this.walked.set(d, Math.max(0, Math.min(1, (this.walked.get(d) ?? 0) + go / far)));
@@ -409,6 +423,10 @@ export class KingdomScene {
     for (const e of this.game.enemies) {
       const now = this.aside.get(e) ?? 0, want = e.heldBy ? [-10, 9, 0][e.id % 3] : 0;
       if (now !== want) this.aside.set(e, Math.abs(want - now) < 0.5 ? want : now + Math.sign(want - now) * Math.min(Math.abs(want - now), step * 0.03 * this.game.speed));
+    }
+    for (const e of this.game.enemies) {
+      const p = this.pushed.get(e);
+      if (p) { const k = Math.exp(-step / 90); p.x *= k; p.y *= k; if (Math.abs(p.x) + Math.abs(p.y) < 0.4) this.pushed.delete(e); }
     }
     this.ambient(now, step);
     this.sparks();
@@ -455,6 +473,8 @@ export class KingdomScene {
   private sparks(): void {
     const { game: g, fx } = this;
     let top = this.seen;
+    for (const e of g.effects) if (e.kind === 'death' && e.how !== 'ice' && !this.landed.has(e.id) && (g.time - e.t0) / FALL_MS[e.enemy!] >= LANDS[e.enemy!]) this.crash(e);
+    if (this.landed.size > 80) this.landed.clear();
     for (const e of g.effects) if (e.id > this.seen) { this.spark(e); this.hear(EFFECT_SOUND[e.kind], e, e); top = Math.max(top, e.id); }
     for (const s of g.shots) {
       const p = this.shotAt(s);
@@ -495,6 +515,28 @@ export class KingdomScene {
     }
   }
 
+  /** The body of a fallen enemy hits the ground. */
+  private crash(e: Effect): void {
+    this.landed.add(e.id);
+    const { fx } = this, type = e.enemy!, w = this.fallsTo(e), p = this.at(e), x = p.x + w * (type === 'dragon' ? 30 : 12), n = { goblin: 5, orc: 10, cyclops: 24, warlord: 26, dragon: 46 }[type];
+    fx.burst(x, p.y, n, 30 + n, 560, ['#e4d6b4', '#b8a484', '#8c7a5e'], { size: 3, fade: true, flat: 0.4, up: 9 });
+    if (type === 'goblin' || type === 'orc') return;
+    fx.wave(x, p.y, type === 'dragon' ? 60 : 34, 420, ['#ecd6a4', '#ac8c66', '#6a5844']);
+    fx.shake(type === 'cyclops' ? 2 : 3.5, type === 'cyclops' ? 180 : 420);
+    this.hear('smash', e);
+    if (type === 'dragon') fx.burst(x, p.y - 8, 50, 90, 1100, ['#fff0b8', '#f0a840', '#d8662c', '#7a2a20', '#3a3633'], { lit: true, size: 3, up: 40, g: 80 });
+  }
+  /** Side an enemy falls to: backwards, away from where it was going. */
+  private fallsTo(e: Effect): number { return toViewDir(this.cam.orientation, e.px ?? 0, e.py ?? 0).dx < 0 ? 1 : -1; }
+
+  /** Knocks an enemy back a few pixels; the rules know nothing of it. */
+  private push(e: Effect): void {
+    const it = this.game.enemies.find((q) => q.id === e.on);
+    if (!it || this.game.time < it.frozenUntil) return;
+    const d = toViewDir(this.cam.orientation, e.px ?? 0, e.py ?? 0), n = Math.hypot(d.dx, d.dy) || 1, k = (e.force ?? 1) * { goblin: 2.6, orc: 1.6, cyclops: 0.8, warlord: 0.7, dragon: 0.6 }[it.type], was = this.pushed.get(it) ?? { x: 0, y: 0 };
+    this.pushed.set(it, { x: Math.max(-8, Math.min(8, was.x + (d.dx / n) * k)), y: Math.max(-4, Math.min(4, was.y + (d.dy / n) * k * 0.6)) });
+  }
+
   private hear(name: SoundName | null, at: Pt, e?: Effect): void {
     if (e?.kind === 'hit' && e.color === '#f0a8ff') name = 'blast';
     if (e?.kind === 'hit' && e.color === '#ff8030') name = 'smash';
@@ -504,25 +546,55 @@ export class KingdomScene {
 
   private spark(e: Effect): void {
     const { fx } = this, p = e.z >= 50 ? this.flat(e) : this.at(e), y = p.y - e.z; // the dragon keeps its own height
+    if (e.on !== undefined) this.push(e);
+    const way = toViewDir(this.cam.orientation, e.px ?? 0, e.py ?? 0).dx < 0 ? -1 : 1, strong = e.level ?? 0;
     if (e.kind === 'hit') {
-      if (e.color === '#f0a8ff') { fx.burst(p.x, y, 22, 62, 460, ['#ffffff', '#f0a8ff', '#c070f0', '#5a2ea0'], { lit: true, size: 2 }); }
-      else if (e.color === '#9ce4f8') fx.burst(p.x, y, 12, 46, 420, ['#ffffff', '#9ce4f8', '#60bce8'], { lit: true, g: 90 });
+      if (e.color === '#f0a8ff') {
+        fx.burst(p.x, y, 18 + strong * 8, 56 + strong * 14, 460, ['#ffffff', '#f0a8ff', '#c070f0', '#5a2ea0'], { lit: true, size: 2 + (strong > 1 ? 1 : 0) });
+        fx.wave(p.x, p.y, 16 + strong * 8, 300, ['#f6d8ff', '#c070f0', '#6a3aa8']);
+        if (strong > 1) fx.shake(1.2, 110);
+      }
+      else if (e.color === '#9ce4f8') { fx.burst(p.x, y, 10 + strong * 4, 46 + strong * 8, 460, ['#ffffff', '#9ce4f8', '#60bce8'], { lit: true, g: 130, up: 14, size: 2 }); fx.wave(p.x, p.y, 11 + strong * 5, 260, ['#e8fbff', '#8ccfe6']); }
       else if (e.color === '#ff8030') { fx.burst(p.x, y, 26, 64, 620, ['#ffffe0', '#ffc040', '#ff8030', '#a02428', '#403848'], { lit: true, size: 3, up: 12 }); fx.shake(1.5, 160); }
-      else fx.burst(p.x, y, 6, 44, 240, ['#ffffff', '#ffe8b0', '#d8b47c'], { g: 120 });
+      else { // splinters fly on in the direction of the arrow
+        for (let i = 0; i < 5 + strong * 3; i++) fx.add(p.x, y, way * (20 + Math.random() * 60), -20 - Math.random() * 40, 260 + Math.random() * 140, ['#ffffff', '#ffe8b0', '#b08a58', '#6a4c30'], { g: 260 });
+        if ((e.force ?? 0) > 2) fx.wave(p.x, y, 7, 150, ['#fff6da', '#d8b47c'], 1);
+      }
     } else if (e.kind === 'death') {
-      const big = e.enemy === 'dragon' ? 4 : e.enemy === 'warlord' ? 3 : e.enemy === 'cyclops' ? 2 : 1;
-      fx.burst(p.x, y - 10, 14 * big, 30 + big * 10, 620, ['#f0ecf4', '#c8c4d4', '#a09cb4'], { size: 3, fade: true, up: 10 });
-      if (big > 1) fx.shake(big, 120 * big);
-      if (e.enemy === 'dragon') fx.burst(p.x, y, 70, 110, 1000, ['#ffffe0', '#ffc040', '#ff8030', '#a02428'], { lit: true, size: 3, g: 60 });
+      const boss = e.enemy === 'dragon' || e.enemy === 'warlord';
+      if (e.how === 'ice') { // shatters
+        fx.burst(p.x, y - 14, 34, 78, 640, ['#ffffff', '#d2f0fa', '#8ccfe6', '#4c93b8'], { lit: true, size: 3, up: 30, g: 230 });
+        fx.wave(p.x, p.y, 24, 280, ['#ffffff', '#9ce4f8']);
+      } else if (e.how === 'fire') fx.burst(p.x, y - 10, 20, 34, 760, ['#ffe9a0', '#f0a840', '#d8662c', '#5a524c', '#3a3633'], { lit: true, size: 3, up: 34 });
+      else fx.burst(p.x, y - 12, 7, 34, 360, ['#ffffff', '#e8dcc0', '#a89878'], { size: 2, up: 8 });
+      if (boss) { this.slowed = 750; fx.shake(3, 260); fx.wave(p.x, p.y, 70, 620, ['#fff4cc', '#f0b860', '#b0582c']); }
+      if (e.enemy === 'warlord') fx.burst(p.x, y - 26, 26, 60, 900, ['#fff0b8', '#eec05a', '#a8702c'], { lit: true, size: 2, up: 40, g: 120 });
+      if (e.enemy === 'dragon') fx.burst(p.x, y, 50, 90, 1000, ['#ffffe0', '#ffc040', '#ff8030', '#a02428'], { lit: true, size: 3, g: 60 });
     } else if (e.kind === 'coin') {
       fx.label(p.x, y - 6, `+${e.value ?? 0}`, '#ffe070');
       fx.burst(p.x, y, 5, 40, 520, ['#fff8c0', '#ffe070', '#c07c2c'], { g: 160, up: 46, lit: true, size: 2 });
     } else if (e.kind === 'blow') {
-      fx.burst(p.x, y, 5, 46, 260, ['#ffffff', '#e8dcc0', '#a88c62'], { g: 140 });
+      fx.slash(p.x - way * 7, y, 11 + strong * 3, way, 170, ['#ffffff', '#f0e6cc', '#b8a888']);
+      fx.burst(p.x, y, 6 + strong * 3, 56, 260, ['#ffffff', '#ffe0a0', '#c8803a'], { g: 160, lit: true });
+      if (strong > 1) fx.shake(1, 80);
     } else if (e.kind === 'fall') {
       fx.burst(p.x, p.y - 12, 16, 40, 620, ['#d0d4d6', '#8a8f94', '#b8a484'], { size: 3, fade: true, up: 10 });
     } else if (e.kind === 'guard') {
       fx.burst(p.x, p.y - CASTLE.climb - 14, 16, 60, 420, ['#ffffff', '#d8dce0', '#8a8f94'], { lit: true, size: 2, up: 16, g: 90 });
+    } else if (e.kind === 'rain') {
+      this.volleys.push({ x: e.x, y: e.y, t0: e.t0, id: e.id });
+    } else if (e.kind === 'frost') {
+      this.chill = 1;
+      // a gust of snow sweeps out from the castle over the whole field
+      const far = Math.hypot(this.cam.W, this.cam.H);
+      for (let i = 0; i < 260; i++) {
+        const a = Math.random() * Math.PI * 2, v = far * (0.25 + Math.random() * 0.75), r = Math.random() * 40;
+        fx.add(p.x + Math.cos(a) * r, p.y - 20 + Math.sin(a) * r * 0.6, Math.cos(a) * v, Math.sin(a) * v * 0.6, 700 + Math.random() * 600, ['#ffffff', '#e4f4fa', '#c4e0ea', '#9cc4d4'], { lit: true, size: 1 + (i % 3), fade: true });
+      }
+      for (const q of this.game.enemies) if (!q.flying) { const w = this.at(this.place(q)); fx.burst(w.x, w.y - 14, 10, 40, 620, ['#ffffff', '#c4ecf8', '#7cc0dc'], { lit: true, size: 2, up: 12, g: 80 }); }
+      fx.shake(1.5, 260);
+    } else if (e.kind === 'muster' || e.kind === 'leave') {
+      fx.burst(p.x, p.y, 18, 40, 620, ['#e4d6b4', '#b8a484', '#8c7a5e'], { size: 3, fade: true, flat: 0.5, up: 10 });
     } else if (e.kind === 'clang') {
       fx.burst(p.x, y, 5, 60, 240, ['#ffffff', '#ffe8b0', '#c8903a'], { lit: true, g: 160 });
     } else if (e.kind === 'break') {
@@ -598,6 +670,7 @@ export class KingdomScene {
       this.drawEnemy(e, { x: p.x, y: p.y - this.hover(t) }, t, glows, lights);
     }
     for (const s of g.shots) this.drawShot(s, t, glows, lights);
+    this.drawVolleys();
     for (const fx of g.effects) if (fx.kind === 'smash') {
       const k = (g.time - fx.t0) / 600, p = this.at(fx);
       if (k < 1) ring(c, p.x, p.y, 8 + k * 42, 4 + k * 20, `rgba(236,214,164,${0.9 - k * 0.9})`, 0, 1);
@@ -611,6 +684,7 @@ export class KingdomScene {
     this.fx.draw(c, false);
 
     this.lighting(t, glows, lights);
+    if (this.chill > 0) { c.fillStyle = `rgba(190,226,240,${0.34 * this.chill})`; c.fillRect(0, 0, W, H); }
     // health bars go above every body and stay bright at night, so a crowd is readable
     for (const e of g.enemies) {
       const p = e.flying ? this.flat(e) : this.at(this.place(e));
@@ -672,10 +746,33 @@ export class KingdomScene {
     for (let i = 0; i < g.layout.path.length; i += 14) { const p = this.at(g.layout.path[i]); c.fillStyle = `rgba(255,190,110,${0.5 + 0.3 * Math.sin(t / 260 - i / 40)})`; c.fillRect(Math.round(p.x) - 1, Math.round(p.y), 3, 2); }
     const m = this.cursor && this.roadAt(this.cursor);
     if (m) {
-      const p = this.at(m);
-      pixelEllipse(c, p.x, p.y, g.oilRadius, g.oilRadius * 0.6, 'rgba(216,102,44,0.28)');
-      ring(c, p.x, p.y, g.oilRadius, g.oilRadius * 0.6, '#ffc878', t / 4000, 3);
+      const p = this.at(m), oil = g.aiming === 'oil', r = oil ? g.oilRadius : g.power === 'rain' ? RAIN.radius : 22;
+      pixelEllipse(c, p.x, p.y, r, r * 0.6, oil ? 'rgba(216,102,44,0.28)' : 'rgba(236,226,190,0.24)');
+      ring(c, p.x, p.y, r, r * 0.6, oil ? '#ffc878' : '#fff2c8', t / 4000, 3);
     }
+  }
+
+  /** Arrows of the great volley, falling steeply from the upper left and staying in the ground for a while. */
+  private drawVolleys(): void {
+    const { c, game: g } = this, now = g.time, N = 84;
+    if (g.phase !== 'wave') { this.volleys = []; return; }
+    this.volleys = this.volleys.filter((v) => now - v.t0 < RAIN.ms + 1100);
+    const down = this.art.arrow[Math.round((1.13 / (Math.PI * 2)) * HEADINGS)];
+    for (const v of this.volleys) {
+      const p = this.at(v), since = now - v.t0, dark = Math.min(1, since / 300) * Math.max(0, Math.min(1, (RAIN.ms - since) / 300));
+      pixelEllipse(c, p.x, p.y, RAIN.radius, RAIN.radius * 0.6, `rgba(14,17,20,${0.26 * dark})`); // so many arrows cast a shadow
+      for (let i = 0; i < N; i++) {
+        const lands = 420 + (i / N) * (RAIN.ms - 420) + ((i * 53) % 90), a = i * 2.4 + v.id, d = RAIN.radius * Math.sqrt(((i * 29) % N) / N), k = since - lands;
+        const x = p.x + Math.cos(a) * d, y = p.y + Math.sin(a) * d * 0.6;
+        if (k < -340 || k > 1000) continue;
+        const up = k < 0 ? -k * 0.62 : 0;
+        if (up) for (let q = 1; q < 13; q++) { c.globalAlpha = 0.7 * (1 - q / 13); c.fillStyle = '#f0e8d0'; c.fillRect(Math.round(x - (up + q * 2 + 6) * 0.47), Math.round(y - 8 - up - q * 2), 1, 2); }
+        c.globalAlpha = k > 700 ? 1 - (k - 700) / 300 : 1;
+        c.drawImage(down, Math.round(x - down.width / 2 - up * 0.47), Math.round(y - down.height / 2 - 4 - up));
+        if (k >= 0 && k < 20) this.fx.burst(x, y, 2, 26, 300, ['#e4d6b4', '#a08a68'], { up: 18, g: 120, size: 2 });
+      }
+    }
+    c.globalAlpha = 1;
   }
 
   /** One flame of burning oil, a few pixels wide, licking upwards. */
@@ -762,12 +859,34 @@ export class KingdomScene {
     }
   }
 
+  /**
+   * What a hero is doing: gathering strength just before a shot, following through after it, or
+   * standing. `lunge` moves the body towards the target (a knight's step into the blow).
+   */
+  private action(d: Defender, t: number): { attacking: boolean; animT: number; lunge: number } {
+    const g = this.game, since = g.time - (d.attackUntil - ATTACK_MS), frame = this.art.anims.get(heroSprite(d.type, 0, true))!.frameMs, spell = d.type === 'mage' || d.type === 'icewizard';
+    if (g.time < d.attackUntil) {
+      const k = since / ATTACK_MS, f = spell ? SPELL.gather + Math.floor(k * (SPELL.frames - SPELL.gather)) : d.type === 'archer' ? 1 + Math.floor(k * 3) : Math.floor(k * 4);
+      return { attacking: true, animT: (f + 0.5) * frame, lunge: d.type === 'knight' ? Math.sin(Math.min(1, k * 1.25) * Math.PI) * 7 : 0 };
+    }
+    const soon = d.type === 'knight' ? 160 : 200;
+    if (g.phase === 'wave' && d.cd > 0 && d.cd < soon && g.time >= d.stunUntil && this.hasTarget(d)) {
+      if (d.type === 'knight') return { attacking: false, animT: t, lunge: -3 * (1 - d.cd / soon) };
+      return { attacking: true, animT: (spell && d.cd < soon / 2 ? 1.5 : 0.5) * frame, lunge: 0 };
+    }
+    return { attacking: false, animT: t, lunge: 0 };
+  }
+  private hasTarget(d: Defender): boolean {
+    const g = this.game;
+    if (d.type === 'knight') return g.enemies.some((e) => e.heldBy === d.id);
+    const { range } = g.stats(d), air = DEFENDERS[d.type].hitsAir;
+    return g.enemies.some((e) => (air || !e.flying) && Math.hypot(e.x - d.x, e.y - d.y) <= range);
+  }
+
   private drawDefender(d: Defender, p: Pt, t: number, glows: GlowQueue, lights: LightQueue): void {
     const { c, game: g } = this;
-    const attacking = g.time < d.attackUntil;
-    const a = this.art.anims.get(heroSprite(d.type, outfit(d.level, d.path), attacking))!;
-    // the attack plays from its first frame at the moment of the shot
-    const animT = attacking ? g.time - (d.attackUntil - ATTACK_MS) : t;
+    const { attacking, animT, lunge } = this.action(d, t), a = this.art.anims.get(heroSprite(d.type, outfit(d.level, d.path), attacking))!;
+    if (lunge) { const v = toViewDir(this.cam.orientation, d.dx, d.dy), n = Math.hypot(v.dx, v.dy) || 1; p = { x: p.x + (v.dx / n) * lunge, y: p.y + (v.dy / n) * lunge * 0.6 }; }
     // a few sparks as the new gear appears
     if (d.level > (this.seenLevel.get(d) ?? d.level)) {
       const tones = d.type === 'archer' ? ['#fff8c0', '#eec05a', '#c8903a'] : d.type === 'mage' ? ['#ffe8ff', '#f0a8ff', '#8a48d0'] : d.type === 'knight' ? ['#ffffff', '#c9ccc8', '#8a8f94'] : ['#ffffff', '#9ce4f8', '#3a88c8'];
@@ -799,7 +918,7 @@ export class KingdomScene {
     const { c, game: g } = this;
     const a = this.art.anims.get(enemySprite(e.type, e.look))!;
     const left = this.faceLeft(e);
-    const y = p.y - this.climb(e);
+    const y = p.y - this.climb(e) + (this.pushed.get(e)?.y ?? 0);
     // fade in at the edge of the map and out through the gate
     c.globalAlpha = e.flying ? 1 : Math.max(0, Math.min(1, e.s / 14, g.left(e) / 9));
     if (!e.flying) {
@@ -817,6 +936,8 @@ export class KingdomScene {
       if (e.trait === 'pack') { const w = (t / 1500) % 1; ring(c, p.x, y, PACK.radius * w, PACK.radius * 0.6 * w, `rgba(222,190,140,${0.6 * (1 - w)})`, 0, 2); }
       else if (e.urged) for (const k of [0, 1]) { c.fillStyle = 'rgba(222,190,140,0.75)'; c.fillRect(Math.round(p.x + (left ? 11 : -14) + (left ? 1 : -1) * ((t / 45 + k * 4) % 7)), y - 5 - k * 6, 4, 1); }
     }
+    const back = this.pushed.get(e);
+    if (back) p = { x: p.x + back.x, y: p.y };
     const frozen = g.time < e.frozenUntil;
     if (frozen) t = 0; // caught in mid-step
     else if (e.heldBy) { // shoves against the knight instead of walking
@@ -883,15 +1004,16 @@ export class KingdomScene {
     c.fillStyle = lit; c.fillRect(x, y, fill, 1);
   }
 
-  /** A fallen enemy flashes, sinks and fades. */
+  /** A fallen enemy; see fall.ts. Whoever dies frozen leaves only splinters. */
   private drawCorpse(e: Effect, p: Pt): void {
-    const k = (this.game.time - e.t0) / 360;
-    if (k >= 1 || !e.enemy) return;
-    const { c } = this, a = this.art.anims.get(enemySprite(e.enemy, e.look))!, f = a.frame(0).img;
-    const h = Math.max(1, Math.round(a.h * (1 - k * 0.65))), w = Math.round(a.w * (1 + k * 0.2));
-    c.globalAlpha = 1 - k;
-    c.drawImage(f, Math.round(p.x - w / 2), Math.round(p.y - e.z + (a.h - a.anchorY) - h), w, h);
-    if (k < 0.35) { c.globalCompositeOperation = 'lighter'; c.drawImage(f, Math.round(p.x - w / 2), Math.round(p.y - e.z + (a.h - a.anchorY) - h), w, h); c.globalCompositeOperation = 'source-over'; }
+    const type = e.enemy!, since = this.game.time - e.t0, k = since / FALL_MS[type];
+    if (k >= 1 || e.how === 'ice') return;
+    const { c } = this, a = this.art.anims.get(enemySprite(type, e.look))!, way = this.fallsTo(e), f = a.frame(0, way > 0).img;
+    const ground = type === 'dragon' ? this.at(e).y : p.y, high = type === 'dragon' ? FLY_Z + ground - p.y : 0;
+    pixelEllipse(c, p.x, ground, type === 'goblin' ? 9 : type === 'orc' ? 12 : 20, 4, `rgba(14,17,20,${0.3 * (1 - k)})`);
+    if (type === 'dragon' && k < 0.55 && Math.random() < 0.8) this.fx.add(p.x + way * 60 * k + (Math.random() - 0.5) * 40, ground - high * (1 - (k * 2) ** 2) - Math.random() * 20, 0, -20, 700, ['#ffc040', '#ff8030', '#a02428', '#4a4440'], { lit: true, size: 3 });
+    drawFall(c, f, a.anchorY, type, p.x, ground, high, way, k);
+    if (since < 110) { c.globalCompositeOperation = 'lighter'; c.globalAlpha = 0.6; drawFall(c, f, a.anchorY, type, p.x, ground, high, way, k); c.globalCompositeOperation = 'source-over'; }
     c.globalAlpha = 1;
   }
 
@@ -1024,7 +1146,7 @@ export class KingdomScene {
 }
 
 /** Most effects are heard under their own name. */
-const EFFECT_SOUND: Record<Effect['kind'], SoundName> = { hit: 'hit', death: 'death', coin: 'coin', smash: 'smash', keep: 'keep', clang: 'clang', break: 'break', oil: 'oil', blow: 'blow', fall: 'fall', guard: 'guard' };
+const EFFECT_SOUND: Record<Effect['kind'], SoundName | null> = { rain: 'volley', frost: 'bell', muster: 'muster', leave: null, hit: 'hit', death: 'death', coin: 'coin', smash: 'smash', keep: 'keep', clang: 'clang', break: 'break', oil: 'oil', blow: 'blow', fall: 'fall', guard: 'guard' };
 
 /** Torch capture size (view px); the lit circle flickers inside it. */
 const TORCH_R = 66;

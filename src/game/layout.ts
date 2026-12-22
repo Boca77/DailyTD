@@ -180,7 +180,7 @@ function smooth(way: Way, mirror: number, soft: number, gate: Pt, top: number): 
     line = line.map((_, i) => { const w = Math.min(soft, i, line.length - 1 - i), n = w * 2 + 1; return { x: (sx[i + w + 1] - sx[i - w]) / n, y: (sy[i + w + 1] - sy[i - w]) / n }; });
   }
   line = even(line);
-  return line.slice(0, line.findIndex((p) => p.y <= gate.y + 2) + 1);
+  return line.slice(0, line.findIndex((p) => p.y <= gate.y + 2) + 1).map((p) => ({ x: thousandth(p.x), y: thousandth(p.y) }));
 }
 
 /** Smallest radius of any bend. */
@@ -193,7 +193,9 @@ function sharpest(line: Pt[]): number {
   return least;
 }
 
-const measure = (path: Pt[]): number[] => { const out = [0]; for (let i = 1; i < path.length; i++) out.push(out[i - 1] + Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y)); return out; };
+/** Rounded to a thousandth: the last digits of sines and square roots differ between browsers. */
+export const thousandth = (v: number): number => Math.round(v * 1000) / 1000;
+const measure = (path: Pt[]): number[] => { const out = [0]; for (let i = 1; i < path.length; i++) out.push(thousandth(out[i - 1] + Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y))); return out; };
 const nearest = (pts: Pt[], p: Pt): number => { let best = 0, d = Infinity; for (let i = 0; i < pts.length; i++) { const k = (pts[i].x - p.x) ** 2 + (pts[i].y - p.y) ** 2; if (k < d) { d = k; best = i; } } return best; };
 const gap = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.y - b.y);
 
@@ -320,12 +322,15 @@ function attempt(stage: Stage, seed: number, strict: boolean): { l: Layout; faul
   }
   for (let k = 0; k < 4; k++) rise({ x: hr() * W, y: top + hr() * (H - top) }, 40 + hr() * 20, (10 + hr() * 10) * tall);
 
-  const lift = (p: Pt) => heightAt(hills, p);
+  // whole thousandths from here on, so that every browser fights on exactly the same ground
+  for (const p of [...paths.flat(), ...union, ...spots, ...hills, ...zones]) { p.x = thousandth(p.x); p.y = thousandth(p.y); }
+  for (const h of hills) { h.r = thousandth(h.r); h.h = thousandth(h.h); }
+  const lift = (p: Pt) => thousandth(heightAt(hills, p));
   const lanes: Lane[] = paths.map((path) => {
     const pathLen = measure(path);
     return {
       path, pathLen, total: pathLen[pathLen.length - 1],
-      grade: path.map((_, i) => { const a = Math.max(0, i - 4), b = Math.min(path.length - 1, i + 4); return (lift(path[b]) - lift(path[a])) / (pathLen[b] - pathLen[a]); }),
+      grade: path.map((_, i) => { const a = Math.max(0, i - 4), b = Math.min(path.length - 1, i + 4); return thousandth((lift(path[b]) - lift(path[a])) / (pathLen[b] - pathLen[a])); }),
       pace: path.map((p) => { const z = zones.find((q) => gap(q, p) < q.r); return z ? ZONE_PACE[z.kind] : 1; }),
     };
   });
@@ -368,7 +373,7 @@ export const paceAt = (l: Lane, s: number): number => along(l, l.pace, s);
 /** Where a lane passes a point of the road, or null if it does not. */
 export function meetsAt(l: Lane, p: Pt): number | null {
   const i = nearest(l.path, p);
-  return gap(l.path[i], p) < 6 ? l.pathLen[i] : null;
+  return (l.path[i].x - p.x) ** 2 + (l.path[i].y - p.y) ** 2 < 36 ? l.pathLen[i] : null;
 }
 
 /** Position along a lane, s measured from the spawn. Returns [x, y, dx, dy]. */

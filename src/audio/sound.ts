@@ -85,7 +85,7 @@ class Sound {
 
   /** Plays what the player and the siege do; shots and blows come from the scene, which knows where they are. */
   follow(game: Game): () => void {
-    const look = () => ({ phase: game.phase, wave: game.wave, heroes: game.defenders.length, skill: game.defenders.reduce((a, d) => a + d.level, 0), cards: game.boons.length });
+    const look = () => ({ phase: game.phase, wave: game.wave, heroes: game.defenders.filter((d) => !d.leaves).length, skill: game.defenders.reduce((a, d) => a + (d.leaves ? 0 : d.level), 0), cards: game.boons.length });
     let was = look(), met = new Set<number>();
     return game.subscribe(() => {
       const is = look();

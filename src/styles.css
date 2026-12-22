@@ -241,6 +241,8 @@ button { font-family: inherit; }
 .oil:disabled { border-color: var(--panel-edge); opacity: 0.75; cursor: default; }
 .oil:disabled .flame, .oil:disabled .flame-core { fill: #4a382b; }
 .oil.aiming { background: #5c2a1e; box-shadow: 0 0 12px rgba(255, 150, 70, 0.45); }
+.power { min-width: 72px; border-color: #7a7f84; }
+.power.aiming { background: #3c4248; box-shadow: 0 0 12px rgba(220, 226, 230, 0.35); }
 .oil:focus-visible { outline: 2px solid #ffe070; outline-offset: 2px; }
 
 /* who comes next */
@@ -362,6 +364,11 @@ button { font-family: inherit; }
   background: rgba(14, 17, 20, 0.45);
   animation: fade 0.4s ease-out;
 }
+/* the last moments of the fight are shown first */
+.results-backdrop.lost { animation-delay: 0.9s; animation-fill-mode: backwards; }
+.results-backdrop.won { animation-delay: 1.9s; animation-fill-mode: backwards; }
+.results-backdrop.lost .scroll { animation-delay: 0.9s; animation-fill-mode: backwards; }
+.results-backdrop.won .scroll { animation-delay: 1.9s; animation-fill-mode: backwards; }
 @keyframes fade { from { opacity: 0; } }
 .scroll {
   width: min(320px, 88vw);

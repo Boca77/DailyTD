@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { rng } from '../src/art/pixel';
 import { DEFENDERS, ENEMIES, HEROIC, PLATE_ARMOR, WAVE_COUNT, type DefLevel, type DefType } from '../src/game/config';
 import { Game } from '../src/game/game';
+import { POWERS, POWER_IDS, type PowerId } from '../src/game/powers';
 import type { Boon } from '../src/game/boons';
 import { LAUNCH_DATE, seedFromKey } from '../src/game/daily';
 import { CASTLES, FEATURES, PLACES, SEATS, SHAPES, dailyStage, findTwist, withParts, type Feature, type Place, type Shape, type Stage } from '../src/game/stage';
@@ -33,7 +34,7 @@ const BOTS: Record<string, Bot> = {
 
 /** The day's stage, with one part of it swapped: a road shape, a place, a feature, a castle or a twist. */
 function swapped(s: Stage, part?: string): Stage {
-  if (!part) return s;
+  if (!part || part in POWERS || part === 'no power') return s;
   if (part in SHAPES) return withParts(s, { shape: part as Shape });
   if (part in PLACES) return withParts(s, { place: part as Place });
   if (part in FEATURES) return withParts(s, { feature: part as Feature });
@@ -46,6 +47,9 @@ function play(siege: number, bot: Bot, roll: number, forced?: string) {
   day.setUTCDate(day.getUTCDate() + siege - 1);
   const stage = swapped(dailyStage(siege, seedFromKey(day.toISOString().slice(0, 10))), forced), { twist } = stage, g = new Game(stage), r = rng(siege * 1000 + roll);
   g.startAttempt(bot.heroic);
+  // each day another power, unless one is asked for
+  const power = forced === 'no power' || bot.blind ? null : forced && forced in POWERS ? (forced as PowerId) : POWER_IDS[siege % 3];
+  if (power) g.pickPower(power);
   const types = bot.only ?? (Object.keys(DEFENDERS) as DefType[]);
   const step = 6, road = g.layout.path.filter((_, i) => i % step === 0), lanes = g.layout.lanes.map((l) => l.path.filter((_, i) => i % step === 0)), { flyFrom: f, gate } = g.layout;
   const line = Array.from({ length: 80 }, (_, k) => ({ x: f.x + ((gate.x - f.x) * k) / 80, y: f.y + ((gate.y - f.y) * k) / 80 }));
@@ -114,6 +118,7 @@ function play(siege: number, bot: Bot, roll: number, forced?: string) {
       const luck = () => Math.exp((r() - 0.5) * 2 * bot.slip);
       for (const i of free) for (const t of types) { const cost = g.heroCost(t); deals.push({ cost, score: bot.blind ? r() : (value(t, g.statsAt(t, 0, 0, i), g.layout.spots[i]) / cost) * luck(), go: () => g.place(i, t) }); }
       for (const d of g.defenders) {
+        if (d.leaves) continue;
         const cost = g.upgradeCost(d);
         if (cost === null) continue;
         const now = value(d.type, g.stats(d), d);
@@ -153,6 +158,13 @@ function play(siege: number, bot: Bot, roll: number, forced?: string) {
       for (const p of road) { const v = g.enemies.filter((e) => !e.flying && Math.hypot(e.x - p.x, e.y - p.y) < 28).reduce((a, e) => a + Math.min(e.hp, 25), 0); if (v > most) { most = v; at = p; } }
       if (at) g.pourOil(at.x, at.y);
     }
+    // the great power waits for a crowd that is dangerous, or for the last moment
+    if (g.powerReady && tick % 50 === 0) {
+      const near = g.enemies.filter((e) => g.left(e) < 170).reduce((a, e) => a + ENEMIES[e.type].damage, 0), late = g.wave % 5 === 4 || g.wave >= g.waveCount - 1;
+      let at = road[0], most = 0;
+      for (const p of road) { const v = g.enemies.filter((e) => Math.hypot(e.x - p.x, e.y - p.y) < 42).reduce((a, e) => a + Math.min(e.hp, 40), 0); if (v > most) { most = v; at = p; } }
+      if (near >= Math.min(g.hp, 8) || (late && most > 150)) g.usePower(at.x, at.y);
+    }
   }
   return { won: g.result!.won, hp: g.result!.hp, wave: g.result!.wave, lost, twist: twist.id, cards, heroes: g.defenders.map((d) => `${d.type}${d.level === 2 ? `/${DEFENDERS[d.type].paths[d.path].name}` : ''}`) };
 }
@@ -166,7 +178,7 @@ if (args[0] === '--part') {
   const days = Number(args[0] ?? 24), tries = Number(args[1] ?? 1), size = Math.max(12, Math.ceil(days / 4)), FIRST = 8;
   // the last rows play every twist, road, feature, place and castle on the same days, so that they compare fairly
   const only = args[2]?.split(',');
-  const ROWS = [...Object.keys(BOTS), ...[...[PLAIN, ...TWISTS].map((t) => t.id), ...Object.keys(SHAPES), ...Object.keys(FEATURES), ...Object.keys(PLACES), ...Object.keys(CASTLES)].map((p) => `careful@${p}`)].filter((r) => !only || only.some((q) => r.startsWith(q)));
+  const ROWS = [...Object.keys(BOTS), ...[...[PLAIN, ...TWISTS].map((t) => t.id), ...Object.keys(SHAPES), ...Object.keys(FEATURES), ...Object.keys(PLACES), ...Object.keys(CASTLES), 'no power', ...POWER_IDS].map((p) => `careful@${p}`)].filter((r) => !only || only.some((q) => r.startsWith(q)));
   const jobs = ROWS.flatMap((name) => Array.from({ length: Math.ceil(days / size) }, (_, k) => ({ name, from: FIRST + k * size, to: FIRST + Math.min(days, (k + 1) * size) })));
   const got: Record<string, ReturnType<typeof play>[]> = {};
   const next = async (): Promise<void> => {

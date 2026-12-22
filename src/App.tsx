@@ -12,6 +12,7 @@ import { Hud } from './ui/Hud';
 import { BottomBar } from './ui/BottomBar';
 import { BuildMenu } from './ui/BuildMenu';
 import { Notice } from './ui/Notice';
+import { PowerPick } from './ui/Powers';
 import { Reward } from './ui/Reward';
 import { Results } from './ui/Results';
 
@@ -136,11 +137,14 @@ export function App() {
     game.startAttempt(game.heroic); // the same siege again
   }, [game]);
 
+  /** the siege has begun, but the power for it is not chosen yet */
+  const picking = snap.phase === 'build' && snap.wave === 0 && !snap.power;
+
   const onPointerDown = (e: React.PointerEvent) => {
-    if (!sceneRef.current || !game.canAct() || game.offer) return;
+    if (!sceneRef.current || !game.canAct() || game.offer || picking) return;
     if (game.aiming) {
       const p = sceneRef.current.aimAt(e.clientX, e.clientY);
-      if (!p || !game.pourOil(p.x, p.y)) game.setAiming(false);
+      if (!p || !(game.aiming === 'oil' ? game.pourOil(p.x, p.y) : game.usePower(p.x, p.y))) game.setAiming(null);
       return;
     }
     const spot = sceneRef.current.pick(e.clientX, e.clientY);
@@ -164,6 +168,7 @@ export function App() {
       {(snap.phase === 'won' || snap.phase === 'lost') && snap.result && (
         <Results result={snap.result} record={record} daily={daily} triesLeft={triesLeft} onRetry={startAttempt} onReplay={replay} practice={practice} shuffled={shuffled !== null} onShuffle={shuffle} onToday={toDaily} />
       )}
+      {picking && <PowerPick game={game} />}
       {snap.offer && <Reward game={game} snap={snap} />}
       <BottomBar
         heroicOpen={shuffled === null && record.attempts.some((a) => a.won)}

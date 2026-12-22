@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Game, Snapshot } from '../game/game';
 import { msUntilMidnight } from '../game/daily';
+import { POWERS } from '../game/powers';
+import { PowerButton } from './Powers';
 import { finishTip, tipFor } from './guide';
 import { WavePreview } from './WavePreview';
 
@@ -44,7 +46,7 @@ function OilButton({ game, wait, aiming }: { game: Game; wait: number; aiming: b
   return (
     <button
       className={`oil ${aiming ? 'aiming' : ''}`} disabled={wait > 0} aria-pressed={aiming}
-      onClick={() => game.setAiming(!aiming)} title="Boiling oil: pick a stretch of road to set on fire"
+      onClick={() => game.setAiming(aiming ? null : 'oil')} title="Boiling oil: pick a stretch of road to set on fire"
     >
       <svg viewBox="0 0 14 14" width="28" height="28" shapeRendering="crispEdges" aria-hidden>
         <g className="flame"><rect x="6" y="0" width="1" height="2" /><rect x="4" y="2" width="6" height="2" /><rect x="8" y="1" width="1" height="1" /></g>
@@ -110,7 +112,7 @@ export function BottomBar({ game, snap, triesLeft, onStart, onReplay, torch, her
         {heroicOpen && <button className="action heroic" onClick={() => onStart(true)}>Heroic ▶</button>}
       </div>
     );
-  } else if (snap.phase === 'build') {
+  } else if (snap.phase === 'build' && (snap.power || snap.wave > 0)) {
     content = (
       <>
         <WavePreview game={game} wave={snap.wave} version={snap.version} />
@@ -125,9 +127,10 @@ export function BottomBar({ game, snap, triesLeft, onStart, onReplay, torch, her
   } else if (snap.phase === 'wave') {
     content = (
       <>
-      {snap.aiming && <div className="bar-hint">Tap the road to pour the oil</div>}
+      {snap.aiming && <div className="bar-hint">{snap.aiming === 'oil' ? 'Tap the road to pour the oil' : POWERS[snap.power!].hint}</div>}
       <div className="bar-row">
-        <OilButton game={game} wait={snap.oilWait} aiming={snap.aiming} />
+        <OilButton game={game} wait={snap.oilWait} aiming={snap.aiming === 'oil'} />
+        <PowerButton game={game} snap={snap} />
         <div className="bar-status">
           <span className="panel-label">Wave {snap.wave + 1}</span>
           <span>{snap.enemiesLeft} left</span>
