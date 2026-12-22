@@ -2,6 +2,7 @@
 // size gets exactly the same road, defender spots and distances. The renderer may
 // turn the whole map a quarter turn for wide screens; the rules never notice.
 import { rng } from '../art/pixel';
+import { HILL } from './config';
 
 export type Pt = { x: number; y: number };
 
@@ -43,7 +44,11 @@ export type Layout = {
   pathLen: number[];
   total: number;
   spots: Pt[];
-  /** hills and hollows the road runs over; only the picture knows them, distances stay flat */
+  /** steepness of the path at each point, > 0 = uphill */
+  grade: number[];
+  /** spots on high ground */
+  high: boolean[];
+  /** hills and hollows the road runs over; distances stay flat */
   hills: (Pt & { r: number; h: number })[];
   /** straight flight line for flying enemies */
   flyFrom: Pt;
@@ -105,7 +110,7 @@ export function generateLayout(seed: number): Layout {
     flip = -flip;
   }
 
-  // up and down along the road; its own random numbers, so the rules never depend on it
+  // up and down along the road
   const hr = rng(seed ^ 0x2c1b3c6d), hills: Layout['hills'] = [];
   // a crest on every stretch between two bends, where the road is straightest, so it never
   // sharpens a turn (lower next to the level ground of the castle); and a shallow dip in the bends
@@ -117,8 +122,21 @@ export function generateLayout(seed: number): Layout {
   // and a rise off to the side here and there
   for (let k = 0; k < 4; k++) hills.push({ x: hr() * W, y: gate.y + AVENUE + hr() * (H - gate.y - AVENUE), r: 40 + hr() * 20, h: 10 + hr() * 10 });
 
-  return { seed, groundTop, gate, road, roadHalf, path, pathLen, total, spots, hills, flyFrom: { x: W / 2 + (r() < 0.5 ? -1 : 1) * 120, y: H + 40 } };
+  const lift = (p: Pt) => heightAt(hills, p);
+  const grade = path.map((_, i) => { const a = Math.max(0, i - 4), b = Math.min(path.length - 1, i + 4); return (lift(path[b]) - lift(path[a])) / (pathLen[b] - pathLen[a]); });
+  const high = spots.map((p) => lift(p) >= HILL.high);
+
+  return { seed, grade, high, groundTop, gate, road, roadHalf, path, pathLen, total, spots, hills, flyFrom: { x: W / 2 + (r() < 0.5 ? -1 : 1) * 120, y: H + 40 } };
 }
+
+/** How high the ground is at a point of the map. */
+export function heightAt(hills: Layout['hills'], p: Pt): number {
+  let h = 0;
+  for (const q of hills) h += q.h * Math.exp(-((p.x - q.x) ** 2 + (p.y - q.y) ** 2) / (q.r * q.r));
+  return h;
+}
+/** Steepness of the path at s. */
+export const gradeAt = (l: Layout, s: number): number => l.grade[Math.max(0, Math.min(l.grade.length - 1, Math.round((s / l.total) * (l.grade.length - 1))))];
 
 /** Position along the walking path, s measured from the spawn. Returns [x, y, dx, dy]. */
 export function pointOnPath(l: Layout, s: number): [number, number, number, number] {

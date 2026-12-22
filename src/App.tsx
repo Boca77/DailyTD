@@ -10,6 +10,7 @@ import { Hud } from './ui/Hud';
 import { BottomBar } from './ui/BottomBar';
 import { BuildMenu } from './ui/BuildMenu';
 import { Notice } from './ui/Notice';
+import { Reward } from './ui/Reward';
 import { Results } from './ui/Results';
 
 /** Mood from ?time=day|dusk|night, otherwise from the local clock. Weather will refine this. */
@@ -78,24 +79,25 @@ export function App() {
   useEffect(() => {
     game.onFinish = (r) => {
       if (practice) return;
-      setRecord(finishAttempt(daily.key, { score: r.score, won: r.won, wave: r.wave, hp: r.hp }));
+      setRecord(finishAttempt(daily.key, { score: r.score, won: r.won, wave: r.wave, hp: r.hp, heroic: r.heroic }));
     };
   }, [game, daily.key, practice]);
 
-  const startAttempt = useCallback(() => {
+  const startAttempt = useCallback((heroic = false) => {
     if (loadDay(daily.key).triesUsed >= TRIES_PER_DAY) return;
     setPractice(false);
+    const heroicOpen = loadDay(daily.key).attempts.some((a) => a.won);
     setRecord(beginAttempt(daily.key));
-    game.startAttempt();
+    game.startAttempt(heroic && heroicOpen);
   }, [game, daily.key]);
 
   const replay = useCallback(() => {
     setPractice(true);
-    game.startAttempt();
+    game.startAttempt(game.heroic); // the same siege again
   }, [game]);
 
   const onPointerDown = (e: React.PointerEvent) => {
-    if (!sceneRef.current || !game.canAct()) return;
+    if (!sceneRef.current || !game.canAct() || game.offer) return;
     if (game.aiming) {
       const p = sceneRef.current.aimAt(e.clientX, e.clientY);
       if (!p || !game.pourOil(p.x, p.y)) game.setAiming(false);
@@ -122,7 +124,9 @@ export function App() {
       {(snap.phase === 'won' || snap.phase === 'lost') && snap.result && (
         <Results result={snap.result} record={record} daily={daily} triesLeft={triesLeft} onRetry={startAttempt} onReplay={replay} practice={practice} />
       )}
+      {snap.offer && <Reward game={game} snap={snap} />}
       <BottomBar
+        heroicOpen={record.attempts.some((a) => a.won)}
         game={game} snap={snap} triesLeft={triesLeft} onStart={startAttempt} onReplay={replay}
         torch={mood === 'night' ? { on: torch, toggle: () => setTorch((v) => !v) } : null}
       />

@@ -9,7 +9,7 @@ import { rng } from '../art/pixel';
 import { arrow, iceShard } from '../art/projectiles';
 import { MILL_HUB, SAIL_C, SAIL_FRAMES, sails } from '../art/props';
 import { CASTLE, castle, prepareCastle } from '../art/scenery';
-import { OIL, PACK } from '../game/config';
+import { AURA, KNIGHT, PACK } from '../game/config';
 import { ATTACK_MS, FLY_Z, type Defender, type Effect, type Enemy, type Game, type Shot } from '../game/game';
 import { roadDistance, type Pt } from '../game/layout';
 import { Fx } from './fx';
@@ -94,6 +94,10 @@ export class KingdomScene {
   private lightDiscs = new Map<string, Img>();
   /** which way each unit looks; kept while it walks straight up or down the screen */
   private facing = new WeakMap<object, boolean>();
+  /** knights on their way between spot and post: 0 at the spot, 1 on the road */
+  private walked = new WeakMap<Defender, number>();
+  /** how far each held enemy has stepped aside, so a crowd spreads over the road instead of hiding the knight */
+  private aside = new WeakMap<Enemy, number>();
   /** newest effect and shot already given their sparks */
   private seen = 0;
 
@@ -144,6 +148,11 @@ export class KingdomScene {
       const d = Math.min(Math.hypot(x - s.x, (y - s.y) * 1.6), Math.hypot(x - s.x, (y - (s.y - 26)) * 0.95));
       if (d < bestD) { bestD = d; best = i; }
     });
+    // a knight can be tapped where he stands, on the road
+    for (const k of this.game.defenders) if (k.type === 'knight') {
+      const s = this.at(this.standing(k)), d = Math.min(Math.hypot(x - s.x, (y - s.y) * 1.6), Math.hypot(x - s.x, (y - (s.y - 26)) * 0.95));
+      if (d < bestD) { bestD = d; best = k.spot; }
+    }
     return best;
   }
 
@@ -191,6 +200,18 @@ export class KingdomScene {
     const v = this.flat(p);
     return { x: v.x, y: v.y - this.relief.lift(v.x, v.y) };
   }
+
+  /** Where a defender stands on the map; a knight may be anywhere between his spot and his post. */
+  private standing(d: Defender): Pt {
+    const k = d.type === 'knight' ? this.walked.get(d) ?? 0 : 0;
+    return { x: d.x + (d.post.x - d.x) * k, y: d.y + (d.post.y - d.y) * k };
+  }
+  /** Where an enemy is drawn on the map. */
+  private place(e: Enemy): Pt {
+    const k = this.aside.get(e) ?? 0, n = Math.hypot(e.dx, e.dy) || 1;
+    return k ? { x: e.x - (e.dy / n) * k, y: e.y + (e.dx / n) * k } : e;
+  }
+  private resting(d: Defender): boolean { return this.game.phase === 'wave' && this.game.time < d.restUntil; }
 
   private *relayout(): Generator<void, void> {
     this.release();
@@ -349,6 +370,14 @@ export class KingdomScene {
     }
     const step = Math.min(100, dt);
     this.game.update(step);
+    for (const d of this.game.defenders) if (d.type === 'knight') {
+      const far = Math.max(1, Math.hypot(d.post.x - d.x, d.post.y - d.y)), go = (this.resting(d) ? -1 : 1) * step * 0.06 * this.game.speed;
+      this.walked.set(d, Math.max(0, Math.min(1, (this.walked.get(d) ?? 0) + go / far)));
+    }
+    for (const e of this.game.enemies) {
+      const now = this.aside.get(e) ?? 0, want = e.heldBy ? [-10, 9, 0][e.id % 3] : 0;
+      if (now !== want) this.aside.set(e, Math.abs(want - now) < 0.5 ? want : now + Math.sign(want - now) * Math.min(Math.abs(want - now), step * 0.03 * this.game.speed));
+    }
     this.ambient(now, step);
     this.sparks();
     this.fx.update(step);
@@ -426,7 +455,8 @@ export class KingdomScene {
       if (e.flying) { if (Math.random() < 0.12) { const p = this.flat(e); fx.add(p.x + (Math.random() - 0.5) * 40, p.y - FLY_Z, 0, 16, 800, ['#ffc040', '#e04828', '#a02428'], { lit: true }); } continue; }
       if (g.time < e.curseUntil && Math.random() < 0.2) { const p = this.at(e); fx.add(p.x + (Math.random() - 0.5) * 14, p.y - 8 - Math.random() * 22, 0, -12, 560, ['#b487cf', '#7d4aa0', '#432858'], { lit: true, size: 2 }); }
       if (g.time < e.sprintUntil && Math.random() < 0.35) { const p = this.at(e); fx.add(p.x, p.y, 0, -5, 420, ['#e4d6b4', '#b8a484'], { size: 3, fade: true }); }
-      const heavy = e.type === 'cyclops' ? 0.22 : e.type === 'orc' ? 0.1 : 0.06;
+      if (e.heldBy) continue;
+      const heavy = e.type === 'cyclops' || e.type === 'warlord' ? 0.22 : e.type === 'orc' ? 0.1 : 0.06;
       if (Math.random() < heavy) { const p = this.at(e); fx.add(p.x + (Math.random() - 0.5) * 12, p.y, (Math.random() - 0.5) * 8, -7, 480, ['#d8c8a4', '#b8a484'], { size: 2, fade: true }); }
       if (g.time < e.slowUntil && Math.random() < 0.15) { const p = this.at(e); fx.add(p.x + (Math.random() - 0.5) * 16, p.y - Math.random() * 26, 0, 12, 500, ['#ffffff', '#9ce4f8']); }
     }
@@ -440,13 +470,19 @@ export class KingdomScene {
       else if (e.color === '#ff8030') { fx.burst(p.x, y, 26, 64, 620, ['#ffffe0', '#ffc040', '#ff8030', '#a02428', '#403848'], { lit: true, size: 3, up: 12 }); fx.shake(1.5, 160); }
       else fx.burst(p.x, y, 6, 44, 240, ['#ffffff', '#ffe8b0', '#d8b47c'], { g: 120 });
     } else if (e.kind === 'death') {
-      const big = e.enemy === 'dragon' ? 4 : e.enemy === 'cyclops' ? 2 : 1;
+      const big = e.enemy === 'dragon' ? 4 : e.enemy === 'warlord' ? 3 : e.enemy === 'cyclops' ? 2 : 1;
       fx.burst(p.x, y - 10, 14 * big, 30 + big * 10, 620, ['#f0ecf4', '#c8c4d4', '#a09cb4'], { size: 3, fade: true, up: 10 });
       if (big > 1) fx.shake(big, 120 * big);
       if (e.enemy === 'dragon') fx.burst(p.x, y, 70, 110, 1000, ['#ffffe0', '#ffc040', '#ff8030', '#a02428'], { lit: true, size: 3, g: 60 });
     } else if (e.kind === 'coin') {
       fx.label(p.x, y - 6, `+${e.value ?? 0}`, '#ffe070');
       fx.burst(p.x, y, 5, 40, 520, ['#fff8c0', '#ffe070', '#c07c2c'], { g: 160, up: 46, lit: true, size: 2 });
+    } else if (e.kind === 'blow') {
+      fx.burst(p.x, y, 5, 46, 260, ['#ffffff', '#e8dcc0', '#a88c62'], { g: 140 });
+    } else if (e.kind === 'fall') {
+      fx.burst(p.x, p.y - 12, 16, 40, 620, ['#d0d4d6', '#8a8f94', '#b8a484'], { size: 3, fade: true, up: 10 });
+    } else if (e.kind === 'guard') {
+      fx.burst(p.x, p.y - CASTLE.climb - 14, 16, 60, 420, ['#ffffff', '#d8dce0', '#8a8f94'], { lit: true, size: 2, up: 16, g: 90 });
     } else if (e.kind === 'clang') {
       fx.burst(p.x, y, 5, 60, 240, ['#ffffff', '#ffe8b0', '#c8903a'], { lit: true, g: 160 });
     } else if (e.kind === 'break') {
@@ -493,12 +529,12 @@ export class KingdomScene {
     for (const s of this.life.sheep) stands.push({ y: s.y, draw: () => this.life.drawSheep(c, s, t) });
     stands.push({ y: gate.y - 16, draw: () => drawAnim(c, this.castleAnim(this.triesLeft), t, gate.x, gate.y, false, 0, glows, lights) });
     for (const d of g.defenders) {
-      const p = this.at(d);
-      stands.push({ y: p.y, draw: () => this.drawDefender(d, p, t, glows, lights) });
+      const p = this.at(this.standing(d));
+      stands.push({ y: p.y + (d.type === 'knight' ? 9 : 0), draw: () => this.drawDefender(d, p, t, glows, lights) });
     }
     for (const e of g.enemies) {
       if (e.flying) { pixelEllipse(c, this.at(e).x, this.at(e).y, 36, 7, 'rgba(14,17,20,0.28)'); continue; }
-      const p = this.at(e);
+      const p = this.at(this.place(e));
       stands.push({ y: p.y, draw: () => this.drawEnemy(e, p, t, glows, lights) });
     }
     for (const fx of g.effects) if (fx.kind === 'death' && fx.enemy) {
@@ -534,9 +570,10 @@ export class KingdomScene {
     this.lighting(t, glows, lights);
     // health bars go above every body and stay bright at night, so a crowd is readable
     for (const e of g.enemies) {
-      const p = e.flying ? this.flat(e) : this.at(e);
+      const p = e.flying ? this.flat(e) : this.at(this.place(e));
       this.drawHealth(e, e.flying ? { x: p.x, y: p.y - this.hover(t) } : p);
     }
+    for (const d of g.defenders) if (d.type === 'knight') this.drawKnightHealth(d);
     this.fx.draw(c, true);
     const [sx, sy] = this.fx.offset(), k = this.canvas.width / W;
     this.ctx.imageSmoothingEnabled = false;
@@ -561,8 +598,8 @@ export class KingdomScene {
     const m = this.cursor && this.roadAt(this.cursor);
     if (m) {
       const p = this.at(m);
-      pixelEllipse(c, p.x, p.y, OIL.radius, OIL.radius * 0.6, 'rgba(216,102,44,0.28)');
-      ring(c, p.x, p.y, OIL.radius, OIL.radius * 0.6, '#ffc878', t / 4000, 3);
+      pixelEllipse(c, p.x, p.y, g.oilRadius, g.oilRadius * 0.6, 'rgba(216,102,44,0.28)');
+      ring(c, p.x, p.y, g.oilRadius, g.oilRadius * 0.6, '#ffc878', t / 4000, 3);
     }
   }
 
@@ -596,7 +633,9 @@ export class KingdomScene {
     const { c, game: g } = this;
     const canBuild = g.phase === 'build' || g.phase === 'wave';
     if (canBuild) this.spots.forEach((s, i) => {
-      if (g.defenderAt(i)) return;
+      const who = g.defenderAt(i);
+      if (who?.type === 'knight') { this.drawPennant(s, t); return; }
+      if (who) return;
       const sel = g.selectedSpot === i, pulse = 0.7 + 0.3 * Math.sin(t / 380 + i);
       const col = sel ? 'rgba(255,240,160,1)' : `rgba(255,244,200,${pulse})`;
       pixelEllipse(c, s.x, s.y, 11, 5, `rgba(255,232,140,${sel ? 0.45 : pulse * 0.28})`);
@@ -604,15 +643,32 @@ export class KingdomScene {
       c.fillStyle = col;
       c.fillRect(s.x - 3, s.y - 1, 7, 2);
       c.fillRect(s.x - 1, s.y - 3, 2, 6);
+      // high ground: a small chevron over the plus
+      if (g.layout.high[i]) for (const [tone, o] of [['#3a2418', 1], ['#eec05a', 0]] as const) {
+        c.fillStyle = tone;
+        for (const up of [0, 4]) for (let q = -3; q <= 3; q++) c.fillRect(s.x + q, s.y - 15 - up + Math.abs(q) + o, 1, 2);
+      }
     });
     const d = g.selectedSpot === null ? undefined : g.defenderAt(g.selectedSpot);
     if (d) {
-      const p = this.at(d), { range } = g.stats(d);
+      const p = this.at(d.type === 'knight' ? d.post : d), { range } = g.stats(d);
       c.beginPath();
       c.ellipse(p.x, p.y, range, range, 0, 0, Math.PI * 2);
       c.fillStyle = 'rgba(255,241,161,0.1)';
       c.fill();
       ring(c, p.x, p.y, range, range, 'rgba(255,241,161,0.9)', t / 9000, 5);
+    }
+  }
+
+  /** Marks the spot a knight belongs to while he is out on the road. */
+  private drawPennant(s: Pt, t: number): void {
+    const { c } = this;
+    pixelEllipse(c, s.x, s.y, 9, 4, 'rgba(14,17,20,0.25)');
+    c.fillStyle = '#3a2c23'; c.fillRect(s.x, s.y - 26, 2, 27);
+    c.fillStyle = '#7a6048'; c.fillRect(s.x, s.y - 26, 1, 27);
+    for (let i = 0; i < 11; i++) {
+      const w = Math.round(Math.sin(t / 260 - i * 0.6) * (i / 8)), h = Math.max(1, 8 - Math.floor(i * 0.7));
+      c.fillStyle = i % 4 === 3 ? '#77602f' : '#9a7c3c'; c.fillRect(s.x + 2 + i, s.y - 25 + Math.floor((8 - h) / 2) + w, 1, h);
     }
   }
 
@@ -639,13 +695,17 @@ export class KingdomScene {
     const animT = attacking ? g.time - (d.attackUntil - ATTACK_MS) : t;
     // a few sparks as the new gear appears
     if (d.level > (this.seenLevel.get(d) ?? d.level)) {
-      const tones = d.type === 'archer' ? ['#fff8c0', '#eec05a', '#c8903a'] : d.type === 'mage' ? ['#ffe8ff', '#f0a8ff', '#8a48d0'] : ['#ffffff', '#9ce4f8', '#3a88c8'];
+      const tones = d.type === 'archer' ? ['#fff8c0', '#eec05a', '#c8903a'] : d.type === 'mage' ? ['#ffe8ff', '#f0a8ff', '#8a48d0'] : d.type === 'knight' ? ['#ffffff', '#c9ccc8', '#8a8f94'] : ['#ffffff', '#9ce4f8', '#3a88c8'];
       this.fx.burst(p.x, p.y - 26, 12, 30, 600, tones, { lit: true, up: 14, g: 30 });
     }
     this.seenLevel.set(d, d.level);
+    const step = d.type === 'knight' ? this.walked.get(d) ?? 0 : 0, walking = step > 0 && step < 1, rest = d.type === 'knight' && this.resting(d);
+    if (walking) p = { x: p.x, y: p.y - Math.round(Math.abs(Math.sin(t / 90)) * 2) };
+    if (rest) c.globalAlpha = 0.8;
     pixelEllipse(c, p.x, p.y, 11, 4, SHADOW);
     pixelEllipse(c, p.x + 12, p.y + 2, 17, 4, CAST);
     drawAnim(c, a, animT, p.x, p.y + 1, this.faceLeft(d), attacking ? 0 : d.offset, glows, lights);
+    c.globalAlpha = 1;
     // a gold chevron for each upgrade
     for (let k = 0; k < d.level; k++) {
       const x = Math.round(p.x) - (d.level === 2 ? 6 : 2) + k * 8, y = p.y + 5;
@@ -668,8 +728,14 @@ export class KingdomScene {
     // fade in at the edge of the map and out through the gate
     c.globalAlpha = e.flying ? 1 : Math.max(0, Math.min(1, e.s / 14, (g.layout.total - e.s) / 9));
     if (!e.flying) {
-      pixelEllipse(c, p.x, y, e.type === 'cyclops' ? 19 : e.type === 'orc' ? 12 : 9, e.type === 'cyclops' ? 5 : 3.5, SHADOW);
-      const k = e.type === 'cyclops' ? 1.6 : 1;
+      if (e.type === 'warlord') { // everyone inside is under his protection
+        const r = AURA.radius;
+        pixelEllipse(c, p.x, y, r, r * 0.6, 'rgba(120,34,28,0.13)');
+        ring(c, p.x, y, r, r * 0.6, 'rgba(196,84,60,0.75)', t / 16000, 4);
+      }
+      if (e.shielded) pixelEllipse(c, p.x, y, e.type === 'cyclops' ? 22 : 13, e.type === 'cyclops' ? 7 : 5, 'rgba(178,58,44,0.6)');
+      pixelEllipse(c, p.x, y, e.type === 'cyclops' || e.type === 'warlord' ? 19 : e.type === 'orc' ? 12 : 9, e.type === 'cyclops' || e.type === 'warlord' ? 5 : 3.5, SHADOW);
+      const k = e.type === 'cyclops' || e.type === 'warlord' ? 1.6 : 1;
       pixelEllipse(c, p.x + 11 * k, y + 2, 15 * k, 3.5 * k, CAST);
       if (g.time < e.slowUntil) pixelEllipse(c, p.x, y, 11, 4, 'rgba(156,228,248,0.6)');
       // the wolf orc's howl drives on everyone in this circle
@@ -678,6 +744,11 @@ export class KingdomScene {
     }
     const frozen = g.time < e.frozenUntil;
     if (frozen) t = 0; // caught in mid-step
+    else if (e.heldBy) { // shoves against the knight instead of walking
+      const k = ((t + e.offset * 3) / 700) % 1, push = k < 0.25 ? Math.sin((k / 0.25) * Math.PI) * 4 : 0, v = this.flat({ x: e.dx, y: e.dy }), o = this.flat({ x: 0, y: 0 }), n = Math.hypot(v.x - o.x, v.y - o.y) || 1;
+      p = { x: p.x + ((v.x - o.x) / n) * push, y: p.y };
+      t = Math.floor(t / 700) * 60;
+    }
     drawAnim(c, a, t, p.x, y + 1, left, e.offset, glows, lights);
     if (frozen) this.drawIce(p.x, y, e.type === 'cyclops' ? 17 : e.type === 'orc' ? 12 : 9, a.anchorY);
     if (g.time < e.hitUntil) {
@@ -711,10 +782,23 @@ export class KingdomScene {
     return e.flying || rest > RAMP ? 0 : Math.round(CASTLE.climb * (1 - rest / RAMP));
   }
 
+  /** A knight's health while he fights, or how far he has recovered. */
+  private drawKnightHealth(d: Defender): void {
+    const g = this.game, full = g.stats(d).hp ?? 1, rest = this.resting(d);
+    const k = rest ? Math.max(0, 1 - (d.restUntil - g.time) / KNIGHT.restMs) : d.hp / full;
+    if (k >= 1 || g.phase !== 'wave') return;
+    const p = this.at(this.standing(d)), c = this.c, x = Math.round(p.x) - 11, y = Math.round(p.y - this.art.anims.get(heroSprite('knight', 0))!.anchorY) - 1;
+    c.fillStyle = '#14171b'; c.fillRect(x - 1, y - 1, 24, 5);
+    c.fillStyle = '#3f3d3a'; c.fillRect(x, y, 22, 3);
+    const w = Math.max(1, Math.round(22 * k));
+    c.fillStyle = rest ? '#6d665a' : '#5f83a0'; c.fillRect(x, y, w, 3);
+    c.fillStyle = rest ? '#938a7d' : '#a4c4d8'; c.fillRect(x, y, w, 1);
+  }
+
   private drawHealth(e: Enemy, p: Pt): void {
     if (e.hp >= e.maxHp) return;
     const c = this.c, k = Math.max(0, e.hp / e.maxHp);
-    const w = e.type === 'dragon' ? 64 : e.type === 'cyclops' ? 30 : e.type === 'orc' ? 22 : 16;
+    const w = e.type === 'dragon' ? 64 : e.type === 'warlord' ? 44 : e.type === 'cyclops' ? 30 : e.type === 'orc' ? 22 : 16;
     const x = Math.round(p.x - w / 2), y = Math.round(p.y - this.climb(e) - this.art.anims.get(e.type)!.anchorY - (e.flying ? 5 : 1));
     const [lit, base] = k > 0.6 ? ['#c2d468', '#7c9c38'] : k > 0.3 ? ['#eec05a', '#b07830'] : ['#e0643e', '#96342a'];
     c.fillStyle = '#14171b'; c.fillRect(x - 1, y - 1, w + 2, 5);

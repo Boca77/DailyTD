@@ -71,9 +71,10 @@ Screen changes are camera moves (pan or zoom) inside one continuous world, never
 1. Open the page and see today's kingdom, the notice and the remaining banners.
 2. Tap `DEFEND` to start an attempt with the starting gold.
 3. Build or upgrade towers on fixed plots, then start a wave (or wait for the timer).
-4. Survive 10 waves (wave 10 is a boss), or the keep falls.
-5. The scroll shows this attempt's score, your best score today and tries left.
-6. Share an emoji result card, for example:
+4. After each wave you hold, pick one of three reward cards.
+5. Survive 10 waves (a warlord in wave 5, the dragon in wave 10), or the keep falls.
+6. The scroll shows this attempt's score, your best score today and tries left.
+7. Share an emoji result card, for example:
    ```
    Daily Keep #142 🌧  4/5 tries
    🏰 Best: 18,420
@@ -101,7 +102,7 @@ Generated from the seed and checked for playability:
 - **Region (biome) of the day:** Forest Village, Snowy Pass, Desert Oasis, Swamp Hollow, Cliff Castle. This decides the tile set and decorations only.
 - **Grid:** about 9 × 15 isometric tiles in portrait.
 - **Road:** winds towards the keep in wide bends, like a river. The heading swings from side to side as a sine, so no turn is sharp (the tightest radius is about 60 map units, against a road 20 wide).
-- **Hills:** the road climbs to a crest between bends and dips in them (`Layout.hills`). Only the picture knows about height (`src/render/relief.ts` lifts the ground and everything on it; raised road rests on a stone bank, sunken road runs in a cut, slopes are lit from the upper left). Distances, ranges and speeds stay flat, so tall and wide screens play the same.
+- **Hills:** the road climbs to a crest between bends and dips in them (`Layout.hills`). `src/render/relief.ts` lifts the ground and everything on it; raised road rests on a stone bank, sunken road runs in a cut, slopes are lit from the upper left. Height also counts in the rules, always taken from the map and never from the screen, so tall and wide screens play the same: enemies walk slower uphill and faster downhill (`HILL.climb`), and heroes on high ground reach 15% farther. Those spots (2 to 7 a day) carry two gold chevrons.
 - **Tower plots:** 8–14 fixed plots next to the road. Tiles that see the most of the road get priority, so plot placement is part of the daily puzzle.
 - **Daily twist (one per day, same for everyone):** one extra rule, listed in `src/game/twists.ts`. Every fifth day has the twist of that day's season (dry heat, thick fog, hard frost, fresh recruits); the days between take turns with goblin rush, lean treasury, two dragons and iron legion. A twist gives something and takes something, so no day is much easier. It stands on the parchment before the siege and under the wave counter. While developing, `?twist=<id>` shows another one.
 - **Checks:** reject and regenerate if the road is too short or too long, or if there are too few plots.
@@ -117,6 +118,7 @@ Defenders are people placed on fixed spots beside the road, not buildings.
 | Archer | Fast single target | 70 | Hits ground and flying |
 | Mage | Arcane blast, splash | 100 | Ignores armour, breaks plate; ground only |
 | Ice Wizard | Slow + light damage | 70 | Slows 50–65%; hits flying |
+| Knight | Blocks the road | 80 | Leaves his spot for the nearest piece of road and holds a few enemies there. They wear him down; beaten, he rests 9 seconds at his spot. Cannot touch flyers |
 
 Each has 3 levels, and the third is a choice between two trainings, each with its own outfit:
 
@@ -125,12 +127,17 @@ Each has 3 levels, and the third is a choice between two trainings, each with it
 | Archer | Longbow: slow, heavy, far-reaching shots | Twin shot: two quick arrows at two enemies |
 | Mage | Firestorm: a much wider blast | Hexer: cursed enemies take 50% more damage from everyone |
 | Ice Wizard | Deep freeze: stops one enemy for a moment | Blizzard: slows a whole group |
+| Knight | Warden: holds a crowd behind a tall shield | Champion: sweeping blows hit everyone he holds |
 
 **Boiling oil:** once a wave runs, the castle can throw a pot at any stretch of road. It ignores armour and burns for a few seconds, then needs 38 seconds of battle to heat up again.
 
+**Reward cards** (`src/game/boons.ts`): after each wave the player picks one of three: one for the heroes, one for the castle, one for the purse. The three offered after a given wave are the same for everyone that day; they last for the attempt and stack. The next wave is shown while choosing.
+
+**Heroic siege:** opens for the day once the siege is won. Three more waves (a second warlord in wave 12, another dragon in wave 13) and points count 1.5×. It uses one of the five tries. Good bots win it about one time in five.
+
 Dismissing refunds 70%. Exact numbers live in `src/game/config.ts`.
 
-**Balance target:** a careful player wins about half of their tries, so most people beat the siege within the day's five. Archers alone rarely win, a team without a mage rarely wins, and nobody wins without preparing for the dragon. `npm run balance` plays many days with bots of different skill and shows how often each wins and where hearts are lost; run it after any change to the rules. Nothing in the rules is random at play time.
+**Balance target:** a careful player wins about half of their tries, so most people beat the siege within the day's five. Archers alone rarely win, a team without a mage rarely wins, few win without preparing for the dragon, and picking cards at random does worse than choosing. `npm run balance` plays many days with bots of different skill and shows how often each wins and where hearts are lost; run it after any change to the rules. Nothing in the rules is random at play time.
 
 ## 7. Enemies (v1)
 
@@ -143,6 +150,7 @@ Dismissing refunds 70%. Exact numbers live in `src/game/config.ts`.
 | – wolf orc (wave 7 on) | Everyone near it walks faster |
 | Cyclops | Slow, heavy armour (arrows barely scratch it); its club smash stuns nearby defenders |
 | – pale cyclops (wave 8 on) | Cannot be slowed or frozen |
+| **Warlord** (wave 5) | Enemies inside his circle take half damage. Slow, tough, costs 6 hearts |
 | **Boss: Dragon** (final wave) | Flies, so it ignores the road and goes straight for the keep. If it gets there, the keep falls. Its fire stuns the best-trained defender in reach. Only Archer and Ice Wizard can hit it |
 
 The wave mix comes from the seed and an overall difficulty budget per wave.
@@ -211,8 +219,8 @@ src/
 
 - **Scale:** a hero is 52 px tall and everything else is sized against that. Doors 34, cottage 97, windmill 116, grown trees 90–125, young trees 55–70, lantern 45, fence 23, sheep 22, castle gate 47. If heroes change size, change these too. Draw new sizes; never stretch a sprite.
 - **Depth:** the sun is front-left, everywhere. Far things are smaller and veiled in the mood's `HAZE` colour in flat steps (`airAt` in `terrain.ts`), never blurred. Ground has swells and rocky ledges, which keep away from the road, defender spots and buildings. Everything standing throws a long shadow to the right (`dx`/`dy` on a shadow). Buildings show two sides: a lit front and a shaded gable, with doors and windows set back. Dark leaves along the bottom edge frame the view but never cover the road or a defender spot.
-- **Hero levels:** `src/art/heroes.ts` re-tints the original painting and adds rough cloth and fur. Each level must be obvious at game size: a new main colour at every level, a close collar at level 2, a slightly larger one and a narrow cloak at level 3. Keep the body lean and believable: worn, muted, no bulky shoulders, shiny gold, horns, wings or floating props. Archer: green scout, steel helmet and breastplate, black steel with bear fur and an oxblood cloak. Mage: purple, wine red with fur, black with raven feathers. Ice wizard: blue, navy with wolf fur, pale robe with snow fur and a navy cloak. If a hero video is replaced, check the first-frame positions in `POSES`.
-- **Warband:** each walking enemy has three looks (`src/art/warband.ts`), decided when the wave is generated, so everyone sees the same ones. Four looks mean something (section 7); the others are for the eye only. The panel before each wave shows who comes and explains a trait the first time. Same rules as the heroes: worn, dull, close-fitting.
+- **Hero levels:** `src/art/heroes.ts` re-tints the original painting and adds rough cloth and fur. Each level must be obvious at game size: a new main colour at every level, a close collar at level 2, a slightly larger one and a narrow cloak at level 3. Keep the body lean and believable: worn, muted, no bulky shoulders, shiny gold, horns, wings or floating props. Archer: green scout, steel helmet and breastplate, black steel with bear fur and an oxblood cloak. Mage: purple, wine red with fur, black with raven feathers. Ice wizard: blue, navy with wolf fur, pale robe with snow fur and a navy cloak. Knight: he has no video yet, so `dressKnight` paints mail, helmet, sword and shield over the archer's body; brown cloth, then ochre, then pale with a tall shield (Warden) or rust red with a long blade (Champion). If a hero video is replaced, check the first-frame positions in `POSES`.
+- **Warband:** each walking enemy has three looks (`src/art/warband.ts`), decided when the wave is generated, so everyone sees the same ones. Four looks mean something (section 7); the others are for the eye only. The panel before each wave shows who comes and explains a trait the first time. Same rules as the heroes: worn, dull, close-fitting. The warlord is cut from the orc's video at a larger size and dressed in `warlordFrame`.
 - **Lands:** each day has a season (summer, autumn, winter, spring) and a landmark (windmill, chapel, watchtower), chosen by the siege number in `src/art/lands.ts`. The two rotate separately, so a pairing returns after 12 days. A season swaps the greenery ramps, roofs, flowers and falling leaves; winter also settles snow on anything facing the sky. Looks only: road, spots and waves are the same in any land. Preview with `?season=winter&landmark=chapel`.
 - **v0 (now):** pixel art drawn in code (`src/art/`) with a shared palette, light from the upper left and automatic outlines. `npm run sprites` exports every sprite as a PNG strip to `public/sprites/` with `sprites.json` frame data.
 - **Later:** swap in real sprite sheets with no code changes, by following this spec:

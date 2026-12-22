@@ -1,7 +1,7 @@
 // Balance numbers in one place. `npm run balance` shows what a change does to win rates.
 
-export type DefType = 'archer' | 'mage' | 'icewizard';
-export type EnemyType = 'goblin' | 'orc' | 'cyclops' | 'dragon';
+export type DefType = 'archer' | 'mage' | 'icewizard' | 'knight';
+export type EnemyType = 'goblin' | 'orc' | 'cyclops' | 'warlord' | 'dragon';
 
 export type DefLevel = {
   dmg: number; cooldown: number; range: number;
@@ -16,6 +16,8 @@ export type DefLevel = {
   curseMs?: number;
   /** stops the target dead */
   freezeMs?: number;
+  /** knights: enemies held at once, health, and whether a blow hits everyone held */
+  block?: number; hp?: number; sweep?: boolean;
 };
 /** The third level is a choice between two trainings. */
 export type Path = DefLevel & { name: string; blurb: string };
@@ -27,7 +29,7 @@ export type DefSpec = {
   hitsAir: boolean;
   /** magic ignores armour and breaks plate */
   magic: boolean;
-  shot: 'arrow' | 'magicBolt' | 'iceShard';
+  shot: 'arrow' | 'magicBolt' | 'iceShard' | 'sword';
   levels: [DefLevel, DefLevel];
   paths: [Path, Path];
 };
@@ -66,12 +68,23 @@ export const DEFENDERS: Record<DefType, DefSpec> = {
       { name: 'Blizzard', blurb: 'Slows a whole group at once.', dmg: 4, cooldown: 900, range: 96, slow: 0.6, slowMs: 2100, splash: 34 },
     ],
   },
+  knight: {
+    name: 'Knight', blurb: 'Stands on the road and holds enemies there. Not flyers.', cost: 80, upgradeCost: [60, 100], hitsAir: false, magic: false, shot: 'sword',
+    levels: [
+      { dmg: 5, cooldown: 850, range: 16, block: 3, hp: 60, pierce: 0.3 },
+      { dmg: 8, cooldown: 800, range: 16, block: 4, hp: 105, pierce: 0.3 },
+    ],
+    paths: [
+      { name: 'Warden', blurb: 'Holds a whole crowd behind a tall shield.', dmg: 10, cooldown: 800, range: 16, block: 7, hp: 240, pierce: 0.3 },
+      { name: 'Champion', blurb: 'Sweeping blows hit everyone he holds.', dmg: 16, cooldown: 850, range: 16, block: 4, hp: 150, pierce: 0.4, sweep: true },
+    ],
+  },
 };
 
 /** Share of the damage a blast does around its target. */
 export const SPLASH_SHARE = 0.6;
-/** Enemies toughen from the fourth wave on, and faster from the seventh (wave counts from 0). */
-export const toughness = (wave: number): number => 1 + 0.05 * Math.max(0, wave - 2) + 0.13 * Math.max(0, wave - 5);
+/** Enemies toughen from the fourth wave on, faster from the seventh to the tenth (wave counts from 0). */
+export const toughness = (wave: number): number => 1 + 0.24 * Math.max(0, wave - 2) + 0.6 * Math.max(0, Math.min(wave, 9) - 5) + 0.3 * Math.max(0, wave - 9);
 /** Damage a hit always does, however thick the armour. */
 export const MIN_DAMAGE = 0.4;
 /** Extra damage taken while cursed. */
@@ -79,14 +92,16 @@ export const CURSE = 1.5;
 /** An enemy that was frozen cannot be frozen again for this long after thawing. */
 export const FREEZE_REST = 1800;
 
-export type EnemySpec = { name: string; hp: number; speed: number; armor: number; gold: number; score: number; damage: number; flying: boolean; cost: number };
+export type EnemySpec = { name: string; hp: number; speed: number; armor: number; gold: number; score: number; damage: number; flying: boolean; cost: number; /** health a knight loses per second while holding it */ melee: number };
 
 export const ENEMIES: Record<EnemyType, EnemySpec> = {
-  goblin: { name: 'Goblin', hp: 8, speed: 26, armor: 0, gold: 4, score: 10, damage: 1, flying: false, cost: 4 },
-  orc: { name: 'Orc', hp: 22, speed: 16.5, armor: 1.5, gold: 8, score: 25, damage: 2, flying: false, cost: 10 },
-  cyclops: { name: 'Cyclops', hp: 66, speed: 10.5, armor: 4, gold: 20, score: 80, damage: 4, flying: false, cost: 28 },
+  goblin: { name: 'Goblin', hp: 8, speed: 26, armor: 0, gold: 4, score: 10, damage: 1, flying: false, cost: 4, melee: 1.6 },
+  orc: { name: 'Orc', hp: 22, speed: 16.5, armor: 1.5, gold: 8, score: 25, damage: 2, flying: false, cost: 10, melee: 3.2 },
+  cyclops: { name: 'Cyclops', hp: 66, speed: 10.5, armor: 4, gold: 20, score: 80, damage: 4, flying: false, cost: 28, melee: 8 },
+  /** shields everyone around him; comes in wave 5 */
+  warlord: { name: 'Warlord', hp: 220, speed: 11, armor: 2, gold: 50, score: 400, damage: 6, flying: false, cost: 0, melee: 9 },
   /** if it reaches the keep, the keep falls */
-  dragon: { name: 'Dragon', hp: 370, speed: 15, armor: 1, gold: 100, score: 1000, damage: 99, flying: true, cost: 0 },
+  dragon: { name: 'Dragon', hp: 370, speed: 15, armor: 1, gold: 100, score: 1000, damage: 99, flying: true, cost: 0, melee: 0 },
 };
 
 /** Which of its three looks an enemy wears. Some looks come with a trait. */
@@ -103,13 +118,24 @@ export const SPRINT = { speed: 1.8, ms: 1300 };
 export const PLATE_ARMOR = 14;
 export const PACK = { speed: 1.35, radius: 58 };
 
+/** Enemies this close to a living warlord take only a share of the damage. */
+export const AURA = { radius: 60, share: 0.5 };
+export const WARLORD_WAVE = 5;
+
+/** High ground: spots this far up reach farther. Enemies walk slower uphill and faster down. */
+export const HILL = { high: 13, range: 1.15, climb: 0.55 };
+/** Knights: time to recover when beaten, and health regained per second while nobody is held (share). */
+export const KNIGHT = { restMs: 9000, heal: 0.06 };
+/** The heroic siege, open once the day's siege is won. */
+export const HEROIC = { waves: 3, score: 1.5 };
+
 export const START_GOLD = 150;
 export const KEEP_HP = 20;
 export const WAVE_COUNT = 10;
 export const SELL_REFUND = 0.7;
 export const TRIES_PER_DAY = 5;
 /** Gold for holding wave n (from 0). */
-export const waveGold = (wave: number): number => 28 + 7 * wave;
+export const waveGold = (wave: number): number => 24 + 5 * wave;
 
 /** Cyclops smashes the ground, stunning nearby defenders. */
 export const CYCLOPS_STUN = { every: 5000, radius: 46, ms: 1500 };

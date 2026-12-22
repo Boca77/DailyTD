@@ -2,11 +2,12 @@
 // both read from this object. Positions are ground coordinates on the map plus a height
 // `z` above the ground, all in world px and ms, so any view of the map can draw them.
 import {
-  CURSE, CYCLOPS_STUN, DEFENDERS, DRAGON_FIRE, ENEMIES, FREEZE_REST, KEEP_HP, MIN_DAMAGE, OIL, PACK, PLATE_ARMOR, SELL_REFUND, SPRINT, SPLASH_SHARE, START_GOLD, WAVE_COUNT, toughness, waveGold,
+  AURA, HEROIC, HILL, KNIGHT, CURSE, CYCLOPS_STUN, DEFENDERS, DRAGON_FIRE, ENEMIES, FREEZE_REST, KEEP_HP, MIN_DAMAGE, OIL, PACK, PLATE_ARMOR, SELL_REFUND, SPRINT, SPLASH_SHARE, START_GOLD, WAVE_COUNT, toughness, waveGold,
   type DefLevel, type DefType, type EnemyType, type Look, type Trait,
 } from './config';
 import { PLAIN, type Twist } from './twists';
-import { generateLayout, pointOnPath, type Layout } from './layout';
+import { generateOffers, type Boon } from './boons';
+import { generateLayout, gradeAt, pointOnPath, type Layout } from './layout';
 import { generateWaves, type Spawn, type Wave } from './waves';
 
 export type Phase = 'ready' | 'build' | 'wave' | 'won' | 'lost';
@@ -19,8 +20,8 @@ const EFFECT_MS = 900;
 
 /** Heights in world px: how high the dragon flies, and where shots leave and land. */
 export const FLY_Z = 36;
-const MUZZLE_Z: Record<DefType, number> = { archer: 32, mage: 44, icewizard: 48 };
-const CHEST_Z: Record<EnemyType, number> = { goblin: 14, orc: 20, cyclops: 30, dragon: FLY_Z + 6 };
+const MUZZLE_Z: Record<DefType, number> = { archer: 32, mage: 44, icewizard: 48, knight: 24 };
+const CHEST_Z: Record<EnemyType, number> = { goblin: 14, orc: 20, cyclops: 30, warlord: 28, dragon: FLY_Z + 6 };
 
 export type Enemy = {
   id: number; type: EnemyType; s: number; hp: number; maxHp: number;
@@ -34,6 +35,10 @@ export type Enemy = {
   sprintUntil: number; frozenUntil: number; curseUntil: number;
   /** walking faster because a wolf orc is near */
   urged: boolean;
+  /** protected by a warlord */
+  shielded: boolean;
+  /** the knight who holds it */
+  heldBy: number;
 };
 export type Defender = {
   id: number; spot: number; type: DefType; level: 0 | 1 | 2;
@@ -43,9 +48,11 @@ export type Defender = {
   /** direction the defender faces on the map */
   dx: number; dy: number; attackUntil: number; stunUntil: number;
   invested: number; offset: number;
+  /** knights: their post on the road, health, and until when they rest at their spot */
+  post: { x: number; y: number; s: number }; hp: number; restUntil: number;
 };
 export type Shot = {
-  id: number; kind: 'arrow' | 'magicBolt' | 'iceShard' | 'fireball' | 'pot';
+  id: number; kind: 'sword' | 'arrow' | 'magicBolt' | 'iceShard' | 'fireball' | 'pot';
   x: number; y: number; z: number; targetEnemy?: number; targetDef?: number; tx: number; ty: number; tz: number;
   /** distance to the target when fired */
   d0: number;
@@ -55,7 +62,7 @@ export type Shot = {
 /** Burning oil on the road. */
 export type Fire = { id: number; x: number; y: number; r: number; t0: number; until: number };
 export type Effect = {
-  id: number; kind: 'hit' | 'death' | 'coin' | 'smash' | 'keep' | 'clang' | 'break' | 'oil'; x: number; y: number; z: number; t0: number; color: string;
+  id: number; kind: 'hit' | 'death' | 'coin' | 'smash' | 'keep' | 'clang' | 'break' | 'oil' | 'blow' | 'fall' | 'guard'; x: number; y: number; z: number; t0: number; color: string;
   /** gold earned (coin) */
   value?: number;
   /** who died (death) */
@@ -63,21 +70,35 @@ export type Effect = {
   look?: Look;
 };
 
+const TYPES = Object.keys(DEFENDERS);
+
 /** A shot that does nothing special. */
 const PLAIN_HIT = { dmg: 0, magic: true, splash: 0, slow: 0, slowMs: 0, pierce: 0, curseMs: 0, freezeMs: 0 };
 
-export type Result = { won: boolean; score: number; wave: number; hp: number; kills: number; breakdown: [string, number][] };
+export type Result = { won: boolean; score: number; wave: number; hp: number; kills: number; heroic: boolean; breakdown: [string, number][] };
 
 export type Snapshot = {
   phase: Phase; gold: number; hp: number; score: number; wave: number; waveCount: number;
   enemiesLeft: number; speed: number; result: Result | null; selectedSpot: number | null; version: number;
   /** seconds until the oil is hot again, 0 when ready */
   oilWait: number; aiming: boolean;
+  /** cards to choose from before the next wave */
+  offer: Boon[] | null; boons: Boon[]; heroic: boolean;
 };
 
 export class Game {
   readonly layout: Layout;
   readonly waves: Wave[];
+  private readonly offers: Boon[][];
+  offer: Boon[] | null = null;
+  boons: Boon[] = [];
+  /** hero stats already worked out; only a new card changes them */
+  private known = new Map<number, DefLevel>();
+  heroic = false;
+  private lostHearts = 0;
+  private guard = 0;
+  /** how much bigger the next wave is */
+  private more = 0;
   phase: Phase = 'ready';
   gold = START_GOLD;
   hp = KEEP_HP;
@@ -109,6 +130,7 @@ export class Game {
   constructor(seed: number, readonly twist: Twist = PLAIN) {
     this.layout = generateLayout(seed);
     this.waves = generateWaves(seed, twist);
+    this.offers = generateOffers(seed, this.waves.length);
   }
 
   // ---------------------------------------------------------------- UI plumbing
@@ -121,10 +143,10 @@ export class Game {
   getSnapshot = (): Snapshot => {
     if (!this.snap || this.snap.version !== this.version) {
       this.snap = {
-        phase: this.phase, gold: this.gold, hp: this.hp, score: this.score, wave: this.wave, waveCount: WAVE_COUNT,
+        phase: this.phase, gold: this.gold, hp: this.hp, score: this.score, wave: this.wave, waveCount: this.waveCount,
         enemiesLeft: this.enemies.length + this.queue.length, speed: this.speed, result: this.result,
         selectedSpot: this.selectedSpot, version: this.version,
-        oilWait: Math.ceil(this.oilCd / 1000), aiming: this.aiming,
+        oilWait: Math.ceil(this.oilCd / 1000), aiming: this.aiming, offer: this.offer, boons: this.boons, heroic: this.heroic,
       };
     }
     return this.snap;
@@ -137,8 +159,39 @@ export class Game {
 
   // ---------------------------------------------------------------- actions
 
+  get waveCount(): number { return WAVE_COUNT + (this.heroic ? HEROIC.waves : 0); }
+
+  /** Product of a multiplier over all chosen cards. */
+  private times(f: (b: Boon) => number | undefined): number { return this.boons.reduce((a, b) => a * (f(b) ?? 1), 1); }
+  private sum(f: (b: Boon) => number | undefined): number { return this.boons.reduce((a, b) => a + (f(b) ?? 0), 0); }
+
+  /** Take one of the offered cards. */
+  choose(id: string): void {
+    const b = this.offer?.find((q) => q.id === id);
+    if (!b) return;
+    this.boons = [...this.boons, b];
+    this.known.clear();
+    this.offer = null;
+    this.gold += b.gold ?? 0;
+    this.hp += b.hearts ?? 0;
+    this.more = b.more ?? 0;
+    this.changed();
+  }
+
+  /** What comes next, as the player will meet it. */
+  upcoming(): Wave {
+    const { spawns } = this.waves[this.wave], every = this.more ? Math.round(1 / this.more) : 0;
+    return { spawns: every ? spawns.flatMap((s, i) => (i % every === every - 1 && ENEMIES[s.type].cost ? [s, { ...s, delay: s.delay * 0.6 }] : [s])) : spawns };
+  }
+
   /** Fresh attempt on the same daily map. */
-  startAttempt(): void {
+  startAttempt(heroic = false): void {
+    this.heroic = heroic;
+    this.offer = null;
+    this.boons = [];
+    this.known.clear();
+    this.lostHearts = 0;
+    this.more = 0;
     this.phase = 'build';
     this.gold = this.twist.startGold ?? START_GOLD;
     this.hp = KEEP_HP;
@@ -160,10 +213,13 @@ export class Game {
   }
 
   startWave(): void {
-    if (this.phase !== 'build') return;
+    if (this.phase !== 'build' || this.offer) return;
     this.phase = 'wave';
+    this.guard = this.sum((b) => b.guard);
     let at = this.time;
-    this.queue = this.waves[this.wave].spawns.map((s) => ({ ...s, at: (at += s.delay) }));
+    this.queue = this.upcoming().spawns.map((s) => ({ ...s, at: (at += s.delay) }));
+    this.more = 0;
+    for (const d of this.defenders) { d.hp = this.stats(d).hp ?? 0; d.restUntil = Math.min(d.restUntil, this.time); }
     this.changed();
   }
 
@@ -190,18 +246,32 @@ export class Game {
     return Math.round((DEFENDERS[type].cost * (this.twist.heroCost ?? 1) * (this.twist.sale?.[type] ?? 1)) / 5) * 5;
   }
 
-  /** What a hero can do at a level, with the day's twist worked in. */
-  statsAt(type: DefType, level: 0 | 1 | 2, path: 0 | 1 = 0): DefLevel {
-    const spec = DEFENDERS[type], lv = level === 2 ? spec.paths[path] : spec.levels[level];
-    return { ...lv, range: Math.round(lv.range * (this.twist.range ?? 1)), slowMs: (lv.slowMs ?? 0) * (this.twist.slowMs ?? 1) };
+  /** What a hero can do at a level on a spot, with the day's twist, the hills and the chosen cards worked in. */
+  statsAt(type: DefType, level: 0 | 1 | 2, path: 0 | 1, spot: number): DefLevel {
+    const key = TYPES.indexOf(type) * 1000 + spot * 6 + level * 2 + path;
+    let lv = this.known.get(key);
+    if (!lv) this.known.set(key, (lv = this.workOut(type, level, path, spot)));
+    return lv;
   }
-  stats(d: Defender): DefLevel { return this.statsAt(d.type, d.level, d.path); }
+  private workOut(type: DefType, level: 0 | 1 | 2, path: 0 | 1, spot: number): DefLevel {
+    const spec = DEFENDERS[type], lv = level === 2 ? spec.paths[path] : spec.levels[level], high = this.layout.high[spot] && type !== 'knight';
+    const far = type === 'knight' ? 1 : (this.twist.range ?? 1) * this.times((b) => b.range) * (high ? HILL.range : 1);
+    const dmg = lv.dmg * this.times((b) => b.dmg?.[type]) * (high ? this.times((b) => b.highDmg) : 1);
+    return {
+      ...lv, range: Math.round(lv.range * far), dmg: Math.round(dmg * 10) / 10, cooldown: lv.cooldown * this.times((b) => b.cooldown?.[type]),
+      slowMs: (lv.slowMs ?? 0) * (this.twist.slowMs ?? 1) * this.times((b) => b.slowMs), hp: lv.hp && Math.round(lv.hp * this.times((b) => b.knightHp)),
+      pierce: Math.min(0.9, (lv.pierce ?? 0) + (type === 'archer' ? this.sum((b) => b.pierce) : 0)),
+    };
+  }
+  stats(d: Defender): DefLevel { return this.statsAt(d.type, d.level, d.path, d.spot); }
 
   setAiming(on: boolean): void {
     this.aiming = on && this.phase === 'wave' && this.oilCd <= 0;
     this.selectedSpot = null;
     this.changed();
   }
+
+  get oilRadius(): number { return OIL.radius * this.times((b) => b.oilRadius); }
 
   /** Nearest piece of road to a point, or null if the point is well off it. */
   onRoad(x: number, y: number, reach = 44): { x: number; y: number } | null {
@@ -214,7 +284,7 @@ export class Game {
   pourOil(x: number, y: number): boolean {
     const p = this.onRoad(x, y), g = this.layout.gate;
     if (!p || this.phase !== 'wave' || this.oilCd > 0) return false;
-    this.oilCd = OIL.every * (this.twist.oilEvery ?? 1);
+    this.oilCd = OIL.every * (this.twist.oilEvery ?? 1) * this.times((b) => b.oilEvery);
     this.aiming = false;
     this.shots.push({
       ...PLAIN_HIT, id: this.nextId++, kind: 'pot', x: g.x, y: g.y - 30, z: 60, tx: p.x, ty: p.y, tz: 0,
@@ -227,15 +297,23 @@ export class Game {
   place(spot: number, type: DefType): boolean {
     const cost = this.heroCost(type);
     if (!this.canAct() || this.defenderAt(spot) || this.gold < cost) return false;
-    const p = this.layout.spots[spot];
+    const p = this.layout.spots[spot], post = this.postOf(p), road = pointOnPath(this.layout, post.s);
     this.gold -= cost;
     this.defenders.push({
-      id: this.nextId++, spot, type, level: 0, path: 0, x: p.x, y: p.y, cd: 300, ...this.towardRoad(p),
+      id: this.nextId++, spot, type, level: 0, path: 0, x: p.x, y: p.y, cd: 300, ...(type === 'knight' ? { dx: -road[2], dy: -road[3] } : this.towardRoad(p)),
       attackUntil: 0, stunUntil: 0, invested: cost, offset: (spot * 377) % 1000,
+      post, hp: this.statsAt(type, 0, 0, spot).hp ?? 0, restUntil: this.time + 500,
     });
     this.selectedSpot = null;
     this.changed();
     return true;
+  }
+
+  /** Where a knight of this spot stands on the road. */
+  postOf(p: { x: number; y: number }): Defender['post'] {
+    let at = 0, bestD = Infinity;
+    this.layout.path.forEach((q, i) => { const d = Math.hypot(q.x - p.x, q.y - p.y); if (d < bestD) { bestD = d; at = i; } });
+    return { ...this.layout.path[at], s: this.layout.pathLen[at] };
   }
 
   /** Direction from a spot to the nearest piece of road. */
@@ -253,7 +331,7 @@ export class Game {
   }
 
   upgradeCost(d: Defender): number | null {
-    return d.level >= 2 ? null : Math.round((DEFENDERS[d.type].upgradeCost[d.level as 0 | 1] * (this.twist.upgradeCost ?? 1)) / 5) * 5;
+    return d.level >= 2 ? null : Math.round((DEFENDERS[d.type].upgradeCost[d.level as 0 | 1] * (this.twist.upgradeCost ?? 1) * this.times((b) => b.trainCost)) / 5) * 5;
   }
 
   /** `path` is the training to take when this is the step to the third level. */
@@ -266,6 +344,7 @@ export class Game {
     d.invested += cost;
     d.level = (d.level + 1) as 1 | 2;
     if (d.level === 2) d.path = path;
+    d.hp = this.stats(d).hp ?? 0; // new armour
     this.selectedSpot = null;
     this.changed();
     return true;
@@ -317,7 +396,7 @@ export class Game {
       const e: Enemy = {
         id: this.nextId++, type, s: 0, hp, maxHp: hp, x: 0, y: 0, dx: 0, dy: -1, flying: spec.flying,
         slowUntil: 0, slowAmt: 0, nextAbility: t + 2500, offset: (this.nextId * 397) % 1000, hitUntil: 0,
-        look, trait, plated: trait === 'plate', sprintUntil: 0, frozenUntil: 0, curseUntil: 0, urged: false,
+        look, trait, plated: trait === 'plate', sprintUntil: 0, frozenUntil: 0, curseUntil: 0, urged: false, shielded: false, heldBy: 0,
       };
       this.placeEnemy(e);
       this.enemies.push(e);
@@ -325,25 +404,30 @@ export class Game {
     }
 
     // movement + abilities
-    const wolves = this.enemies.filter((e) => e.trait === 'pack');
+    const wolves = this.enemies.filter((e) => e.trait === 'pack'), lords = this.enemies.filter((e) => e.type === 'warlord');
+    const caltrops = this.times((b) => b.walk);
+    this.holdRoad(dt);
     for (const e of this.enemies) {
       e.urged = !e.flying && wolves.some((q) => Math.hypot(q.x - e.x, q.y - e.y) < PACK.radius);
+      e.shielded = !e.flying && e.type !== 'warlord' && lords.some((q) => Math.hypot(q.x - e.x, q.y - e.y) < AURA.radius);
       if (t < e.frozenUntil) continue;
       const pace = (t < e.slowUntil ? 1 - e.slowAmt : 1) * (e.urged ? PACK.speed : 1) * (t < e.sprintUntil ? SPRINT.speed : 1);
-      e.s += (ENEMIES[e.type].speed * (this.twist.speed?.[e.type] ?? 1) * pace * dt) / 1000;
+      const hill = e.flying ? 1 : caltrops * Math.max(0.7, Math.min(1.3, 1 - gradeAt(this.layout, e.s) * HILL.climb));
+      if (!e.heldBy) e.s += (ENEMIES[e.type].speed * (this.twist.speed?.[e.type] ?? 1) * pace * hill * dt) / 1000;
       this.placeEnemy(e);
       if (e.type === 'cyclops' && t >= e.nextAbility) {
         e.nextAbility = t + CYCLOPS_STUN.every;
         let hit = false;
         for (const d of this.defenders) {
-          if (Math.hypot(d.x - e.x, d.y - e.y) < CYCLOPS_STUN.radius) { d.stunUntil = t + CYCLOPS_STUN.ms; hit = true; }
+          const at = d.type === 'knight' ? d.post : d;
+          if (Math.hypot(at.x - e.x, at.y - e.y) < CYCLOPS_STUN.radius) { d.stunUntil = t + CYCLOPS_STUN.ms; hit = true; }
         }
         if (hit) this.effect({ kind: 'smash', x: e.x, y: e.y, z: 0, color: '#e0c890' });
       }
       if (e.type === 'dragon' && t >= e.nextAbility) {
         e.nextAbility = t + DRAGON_FIRE.every;
         // the best-trained hero it can reach, the same for every player
-        const targets = this.defenders.filter((d) => t >= d.stunUntil && Math.hypot(d.x - e.x, d.y - e.y) < DRAGON_FIRE.range).sort((a, b) => b.invested - a.invested || a.id - b.id);
+        const targets = this.defenders.filter((d) => d.type !== 'knight' && t >= d.stunUntil && Math.hypot(d.x - e.x, d.y - e.y) < DRAGON_FIRE.range).sort((a, b) => b.invested - a.invested || a.id - b.id);
         if (targets.length) {
           const d = targets[0];
           this.shots.push({
@@ -359,6 +443,8 @@ export class Game {
     const arrived = this.enemies.filter((e) => e.s >= this.travel(e));
     if (arrived.length) {
       for (const e of arrived) {
+        if (this.guard > 0 && e.type !== 'dragon') { this.guard--; this.effect({ kind: 'guard', x: this.layout.gate.x, y: this.layout.gate.y, z: 0, color: '#c9ccc8' }); continue; }
+        this.lostHearts += ENEMIES[e.type].damage;
         this.hp = Math.max(0, this.hp - ENEMIES[e.type].damage);
         this.effect({ kind: 'keep', x: this.layout.gate.x, y: this.layout.gate.y, z: 0, color: '#e04828' });
       }
@@ -372,6 +458,7 @@ export class Game {
       d.cd -= dt;
       if (t < d.stunUntil) continue;
       const spec = DEFENDERS[d.type], lv = this.stats(d);
+      if (d.type === 'knight') { this.strike(d, lv); continue; }
       const seen = this.enemies.filter((e) => (!e.flying || spec.hitsAir) && Math.hypot(e.x - d.x, e.y - d.y) <= lv.range)
         .map((e) => ({ e, k: e.s / this.travel(e) })).sort((a, b) => b.k - a.k);
       if (!seen.length) continue;
@@ -419,8 +506,8 @@ export class Game {
       }
       if (s.kind === 'pot') {
         this.effect({ kind: 'oil', x: s.tx, y: s.ty, z: 0, color: '#ff8030' });
-        this.fires.push({ id: this.nextId++, x: s.tx, y: s.ty, r: OIL.radius, t0: t, until: t + OIL.ms * (this.twist.oilMs ?? 1) });
-        for (const e of this.enemies) if (!e.flying && Math.hypot(e.x - s.tx, e.y - s.ty) <= OIL.radius) this.hurt(e, OIL.dmg, true, 0);
+        this.fires.push({ id: this.nextId++, x: s.tx, y: s.ty, r: this.oilRadius, t0: t, until: t + OIL.ms * (this.twist.oilMs ?? 1) });
+        for (const e of this.enemies) if (!e.flying && Math.hypot(e.x - s.tx, e.y - s.ty) <= this.oilRadius) this.hurt(e, OIL.dmg, true, 0);
         continue;
       }
       const color = s.kind === 'arrow' ? '#fffaf0' : s.kind === 'iceShard' ? '#9ce4f8' : '#f0a8ff';
@@ -432,19 +519,19 @@ export class Game {
         this.hurt(e, s.dmg * (e.id === s.targetEnemy ? 1 : SPLASH_SHARE), s.magic, s.pierce);
         if (s.curseMs) e.curseUntil = t + s.curseMs;
         if (e.trait === 'calm') continue;
-        const k = e.type === 'dragon' ? 0.5 : 1; // the boss shrugs off half the chill
+        const boss = e.type === 'dragon' || e.type === 'warlord', k = boss ? 0.5 : 1; // bosses shrug off half the chill
         if (s.slow) {
           e.slowAmt = t < e.slowUntil ? Math.max(e.slowAmt, s.slow * k) : s.slow * k;
           e.slowUntil = Math.max(e.slowUntil, t + s.slowMs * k);
         }
-        if (s.freezeMs && e.id === s.targetEnemy && e.type !== 'dragon' && t >= e.frozenUntil + FREEZE_REST) e.frozenUntil = t + s.freezeMs;
+        if (s.freezeMs && e.id === s.targetEnemy && !boss && t >= e.frozenUntil + FREEZE_REST) e.frozenUntil = t + s.freezeMs;
       }
     }
     this.shots = this.shots.filter((s) => s.speed > 0);
 
     // burning oil
     for (const f of this.fires) for (const e of this.enemies) {
-      if (!e.flying && Math.hypot(e.x - f.x, e.y - f.y) <= f.r) e.hp -= (OIL.perSecond * (t < e.curseUntil ? CURSE : 1) * dt) / 1000;
+      if (!e.flying && Math.hypot(e.x - f.x, e.y - f.y) <= f.r) e.hp -= (OIL.perSecond * (e.shielded ? AURA.share : 1) * (t < e.curseUntil ? CURSE : 1) * dt) / 1000;
     }
     this.fires = this.fires.filter((f) => t < f.until);
     if (this.oilCd > 0) {
@@ -458,12 +545,13 @@ export class Game {
     if (dead.length) {
       for (const e of dead) {
         const spec = ENEMIES[e.type];
-        this.gold += spec.gold;
-        this.score += spec.score;
+        const pay = spec.gold + this.sum((b) => b.bounty);
+        this.gold += pay;
+        this.score += Math.round(spec.score * this.worth);
         this.kills++;
         const z = e.flying ? FLY_Z : 0;
         this.effect({ kind: 'death', x: e.x, y: e.y, z, color: '#ffffff', enemy: e.type, look: e.look });
-        this.effect({ kind: 'coin', x: e.x, y: e.y, z: z + 26, color: '#ffe070', value: spec.gold });
+        this.effect({ kind: 'coin', x: e.x, y: e.y, z: z + 26, color: '#ffe070', value: pay });
       }
       const ids = new Set(dead.map((e) => e.id));
       this.enemies = this.enemies.filter((e) => !ids.has(e.id));
@@ -473,11 +561,12 @@ export class Game {
 
     // wave cleared
     if (!this.queue.length && !this.enemies.length) {
-      this.score += 100 * (this.wave + 1);
+      this.score += Math.round(100 * (this.wave + 1) * this.worth);
       this.gold += Math.round(waveGold(this.wave) * (this.twist.waveGold ?? 1));
       this.wave++;
-      if (this.wave >= WAVE_COUNT) { this.finish(true); return; }
+      if (this.wave >= this.waveCount) { this.finish(true); return; }
       this.phase = 'build';
+      this.offer = this.offers[this.wave - 1];
       this.aiming = false;
       this.fires = [];
       this.shots = [];
@@ -486,9 +575,50 @@ export class Game {
     if (dirty) this.changed();
   }
 
+  /** Knights at their posts take hold of whoever reaches them, and are worn down by them. */
+  private holdRoad(dt: number): void {
+    const t = this.time;
+    for (const e of this.enemies) e.heldBy = this.defenders.some((d) => d.id === e.heldBy && t >= d.restUntil) ? e.heldBy : 0;
+    for (const d of this.defenders) {
+      if (d.type !== 'knight' || t < d.restUntil) continue;
+      const lv = this.stats(d), full = lv.hp!; // everyone he holds stops where they met him
+      let held = this.enemies.filter((e) => e.heldBy === d.id).length, worn = 0;
+      for (const e of this.enemies) {
+        if (held >= lv.block! || e.flying || e.heldBy) continue;
+        // they line up in front of him, big ones a step further off
+        const gap = (e.type === 'cyclops' || e.type === 'warlord' ? 22 : 13) + Math.floor(held / 2) * 7;
+        if (e.s >= d.post.s - gap && e.s <= d.post.s + 6) { e.heldBy = d.id; held++; }
+      }
+      for (const e of this.enemies) if (e.heldBy === d.id && t >= e.frozenUntil) worn += ENEMIES[e.type].melee * (this.wave > 5 ? 1 + 0.08 * (this.wave - 5) : 1);
+      d.hp = Math.min(full, d.hp + ((held ? -worn : full * KNIGHT.heal) * dt) / 1000);
+      if (d.hp <= 0) {
+        d.hp = full;
+        d.restUntil = t + KNIGHT.restMs;
+        this.effect({ kind: 'fall', x: d.post.x, y: d.post.y, z: 0, color: '#9a9ea2' });
+      }
+    }
+  }
+
+  private strike(d: Defender, lv: DefLevel): void {
+    if (this.time < d.restUntil) return;
+    const held = this.enemies.filter((e) => e.heldBy === d.id).sort((a, b) => a.hp - b.hp);
+    if (!held.length) return;
+    d.dx = held[0].x - d.post.x || held[0].dx * -1; d.dy = held[0].y - d.post.y || held[0].dy * -1;
+    if (d.cd > 0) return;
+    d.cd = lv.cooldown;
+    d.attackUntil = this.time + ATTACK_MS;
+    for (const e of lv.sweep ? held : held.slice(0, 1)) {
+      this.hurt(e, lv.dmg, false, lv.pierce ?? 0);
+      this.effect({ kind: 'blow', x: e.x, y: e.y, z: CHEST_Z[e.type], color: '#ffe8b0' });
+    }
+  }
+
+  /** Points count for more in the heroic siege. */
+  private get worth(): number { return this.heroic ? HEROIC.score : 1; }
+
   private hurt(e: Enemy, dmg: number, magic: boolean, pierce: number): void {
     const armor = magic ? 0 : (e.plated ? PLATE_ARMOR : ENEMIES[e.type].armor) * (1 - pierce);
-    e.hp -= Math.max(MIN_DAMAGE, dmg - armor) * (this.time < e.curseUntil ? CURSE : 1);
+    e.hp -= Math.max(MIN_DAMAGE, dmg - armor) * (this.time < e.curseUntil ? CURSE : 1) * (e.shielded ? AURA.share : 1) * (e.type === 'dragon' ? this.times((b) => b.dragonDmg) : 1);
     e.hitUntil = this.time + 90;
     if (e.trait === 'sprint') e.sprintUntil = this.time + SPRINT.ms;
   }
@@ -517,10 +647,10 @@ export class Game {
     if (won) {
       breakdown.push(['Keep health', this.hp * 100], ['Gold left', this.gold]);
       this.score += this.hp * 100 + this.gold;
-      if (this.hp === KEEP_HP) { breakdown.push(['Flawless defence', 2000]); this.score += 2000; }
+      if (!this.lostHearts) { breakdown.push(['Flawless defence', 2000]); this.score += 2000; }
     }
     this.phase = won ? 'won' : 'lost';
-    this.result = { won, score: this.score, wave: Math.min(this.wave + (won ? 0 : 1), WAVE_COUNT), hp: this.hp, kills: this.kills, breakdown };
+    this.result = { won, score: this.score, heroic: this.heroic, wave: Math.min(this.wave + (won ? 0 : 1), this.waveCount), hp: this.hp, kills: this.kills, breakdown };
     this.shots = [];
     this.fires = [];
     this.aiming = false;
@@ -530,7 +660,7 @@ export class Game {
 
   private waveBonusSoFar(): number {
     let s = 0;
-    for (let w = 1; w <= this.wave; w++) s += 100 * w;
+    for (let w = 1; w <= this.wave; w++) s += Math.round(100 * w * this.worth);
     return s;
   }
 }

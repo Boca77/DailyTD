@@ -1,17 +1,18 @@
 // Win rates over many daily sieges, played by bots of different skill.
-// Usage: npm run balance [days] [tries per day]      Target: "careful" wins about half.
+// Usage: npm run balance [days] [tries per day] [only rows starting with, e.g. careful,expert]      Target: "careful" wins about half.
 import { spawn } from 'node:child_process';
 import { availableParallelism } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { rng } from '../src/art/pixel';
 import { landFor } from '../src/art/lands';
-import { DEFENDERS, ENEMIES, PLATE_ARMOR, WAVE_COUNT, type DefLevel, type DefType } from '../src/game/config';
+import { DEFENDERS, ENEMIES, HEROIC, PLATE_ARMOR, WAVE_COUNT, type DefLevel, type DefType } from '../src/game/config';
 import { Game } from '../src/game/game';
+import type { Boon } from '../src/game/boons';
 import { LAUNCH_DATE, seedFromKey } from '../src/game/daily';
 import { PLAIN, TWISTS, twistFor } from '../src/game/twists';
 
-/** `slip`: how far a bot misjudges a purchase. `only`: heroes it uses. `blind`: places at random, ignores the wave. `dragon: false`: never prepares for it. */
-type Bot = { slip: number; oil: boolean; only?: DefType[]; blind?: boolean; dragon?: boolean };
+/** `heroic`: plays the heroic siege. `cards`: picks rewards by worth, else at random. `slip`: how far a bot misjudges a purchase. `only`: heroes it uses. `blind`: places at random, ignores the wave. `dragon: false`: never prepares for it. */
+type Bot = { slip: number; oil: boolean; only?: DefType[]; blind?: boolean; dragon?: boolean; cards?: 'random' | 'gold'; heroic?: boolean };
 const BOTS: Record<string, Bot> = {
   expert: { slip: 0.05, oil: true },
   careful: { slip: 0.6, oil: true },
@@ -22,6 +23,11 @@ const BOTS: Record<string, Bot> = {
   'no ice': { slip: 0.1, oil: true, only: ['archer', 'mage'] },
   'no mage': { slip: 0.1, oil: true, only: ['archer', 'icewizard'] },
   'forgets dragon': { slip: 0.1, oil: true, dragon: false },
+  'no knight': { slip: 0.6, oil: true, only: ['archer', 'mage', 'icewizard'] },
+  'random cards': { slip: 0.6, oil: true, cards: 'random' },
+  'only gold cards': { slip: 0.6, oil: true, cards: 'gold' },
+  'expert, heroic': { slip: 0.05, oil: true, heroic: true },
+  'careful, heroic': { slip: 0.6, oil: true, heroic: true },
   random: { slip: 0, oil: false, blind: true },
 };
 
@@ -29,7 +35,7 @@ function play(siege: number, bot: Bot, roll: number, forced?: string) {
   const day = new Date(`${LAUNCH_DATE}T12:00:00Z`);
   day.setUTCDate(day.getUTCDate() + siege - 1);
   const twist = forced ? [PLAIN, ...TWISTS].find((t) => t.id === forced)! : twistFor(siege, landFor(siege).season), g = new Game(seedFromKey(day.toISOString().slice(0, 10)), twist), r = rng(siege * 1000 + roll);
-  g.startAttempt();
+  g.startAttempt(bot.heroic);
   const types = bot.only ?? (Object.keys(DEFENDERS) as DefType[]);
   const step = 6, road = g.layout.path.filter((_, i) => i % step === 0), { flyFrom: f, gate } = g.layout;
   const line = Array.from({ length: 80 }, (_, k) => ({ x: f.x + ((gate.x - f.x) * k) / 80, y: f.y + ((gate.y - f.y) * k) / 80 }));
@@ -42,13 +48,27 @@ function play(siege: number, bot: Bot, roll: number, forced?: string) {
     return got;
   };
 
+  /** What holding enemies at a post is worth: the time everyone in reach gets to shoot at them, plus his own blows. */
+  const holdWorth = (lv: DefLevel, spot: { x: number; y: number }): number => {
+    const post = g.postOf(spot), near = g.defenders.filter((d) => d.type !== 'knight' && Math.hypot(d.x - post.x, d.y - post.y) < g.stats(d).range);
+    const guns = near.reduce((a, d) => a + ((g.stats(d).dmg * 1000) / g.stats(d).cooldown) * (g.stats(d).splash ? 1.6 : 1), 0), second = g.defenders.some((d) => d.type === 'knight' && d.post.s !== post.s);
+    let v = 0;
+    for (let w = g.wave; w < Math.min(g.waveCount, g.wave + 2); w++) {
+      const walkers = g.waves[w].spawns.filter((s) => !ENEMIES[s.type].flying), melee = walkers.reduce((a, s) => a + ENEMIES[s.type].melee, 0) / Math.max(1, walkers.length);
+      const holds = Math.min(3, 1 + walkers.length / 12), time = Math.min(10, lv.hp! / (melee * Math.min(lv.block!, walkers.length))) * holds;
+      v += time * (guns * 0.55 + ((lv.dmg * 1000) / lv.cooldown) * 0.8 * (lv.sweep ? 2 : 1));
+    }
+    return v * (second ? 0.8 : 8); // one good knight pays off early, more of them take spots from the shooters
+  };
+
   /** Rough damage a hero deals to the next two waves (and the dragon as it nears), per walk past it. */
   const worth = (type: DefType, lv: DefLevel, spot: { x: number; y: number }): number => {
     let v = 0;
+    if (type === 'knight') return holdWorth(lv, spot);
     const cover = reach(road, spot, lv.range), len = cover.length * step;
     const slowed = (p: { x: number; y: number }) => g.defenders.some((d) => d.type === 'icewizard' && Math.hypot(d.x - p.x, d.y - p.y) < g.stats(d).range);
     const guns = g.defenders.reduce((a, d) => a + (d.type === 'icewizard' ? 0 : (g.stats(d).dmg * 1000) / g.stats(d).cooldown), 0);
-    for (let w = g.wave; w < Math.min(WAVE_COUNT, g.wave + 2); w++) {
+    for (let w = g.wave; w < Math.min(g.waveCount, g.wave + 2); w++) {
       const crowd = Math.min(2.4, 1 + g.waves[w].spawns.length / 22);
       for (const s of g.waves[w].spawns) {
         const e = ENEMIES[s.type];
@@ -79,24 +99,40 @@ function play(siege: number, bot: Bot, roll: number, forced?: string) {
       const deals: { score: number; cost: number; go: () => void }[] = [];
       const value = !bot.blind && bot.dragon !== false && types.some((t) => DEFENDERS[t].hitsAir) && airShort() > 0 ? airWorth : worth;
       const luck = () => Math.exp((r() - 0.5) * 2 * bot.slip);
-      for (const i of free) for (const t of types) { const cost = g.heroCost(t); deals.push({ cost, score: bot.blind ? r() : (value(t, g.statsAt(t, 0), g.layout.spots[i]) / cost) * luck(), go: () => g.place(i, t) }); }
+      for (const i of free) for (const t of types) { const cost = g.heroCost(t); deals.push({ cost, score: bot.blind ? r() : (value(t, g.statsAt(t, 0, 0, i), g.layout.spots[i]) / cost) * luck(), go: () => g.place(i, t) }); }
       for (const d of g.defenders) {
         const cost = g.upgradeCost(d);
         if (cost === null) continue;
         const now = value(d.type, g.stats(d), d);
-        for (const p of d.level === 1 ? ([0, 1] as const) : ([0] as const)) deals.push({ cost, score: bot.blind ? r() : ((value(d.type, g.statsAt(d.type, (d.level + 1) as 1 | 2, p), d) - now) / cost) * luck(), go: () => g.upgrade(d.spot, p) });
+        for (const p of d.level === 1 ? ([0, 1] as const) : ([0] as const)) deals.push({ cost, score: bot.blind ? r() : ((value(d.type, g.statsAt(d.type, (d.level + 1) as 1 | 2, p, d.spot), d) - now) / cost) * luck(), go: () => g.upgrade(d.spot, p) });
       }
       const best = deals.sort((a, b) => b.score - a.score)[0];
       if (!best || best.cost > g.gold) return; // saves up for what it wants most
       best.go();
     }
   };
-  const lost = Array<number>(WAVE_COUNT).fill(0);
+  /** Rough worth of a reward card in gold, for the heroes on the field and the waves to come. */
+  const cardWorth = (b: Boon): number => {
+    const left = g.waveCount - g.wave, spent = (t: DefType) => g.defenders.filter((d) => d.type === t).reduce((a, d) => a + d.invested, 0), all = g.defenders.reduce((a, d) => a + d.invested, 0), soon = 1 + left * 0.06;
+    let v = (b.gold ?? 0) + (b.hearts ?? 0) * (g.hp < 10 ? 25 : 9) - (b.more ?? 0) * 180 * (g.wave / 4);
+    for (const t of Object.keys(DEFENDERS) as DefType[]) v += spent(t) * ((b.dmg?.[t] ?? 1) - 1 + 1 / (b.cooldown?.[t] ?? 1) - 1) * soon;
+    v += spent('knight') * ((b.knightHp ?? 1) - 1) * 0.6 * soon + spent('icewizard') * ((b.slowMs ?? 1) - 1) * 0.6 * soon + all * ((b.range ?? 1) - 1) * 1.6 * soon + spent('archer') * (b.pierce ?? 0) * 0.6 * soon;
+    v += g.defenders.filter((d) => g.layout.high[d.spot] && d.type !== 'knight').reduce((a, d) => a + d.invested, 0) * ((b.highDmg ?? 1) - 1) * soon + spent('archer') * ((b.dragonDmg ?? 1) - 1) * (left < 5 ? 1 : 0.6);
+    v += (bot.oil ? 60 : 0) * ((1 - (b.oilEvery ?? 1)) * 3 + ((b.oilRadius ?? 1) - 1) * 2.5) + (b.guard ?? 0) * left * 8 + all * (1 - (b.walk ?? 1)) * 1.4 * soon + (b.bounty ?? 0) * left * 14 + (1 - (b.trainCost ?? 1)) * left * 70;
+    return v;
+  };
+  const lost = Array<number>(WAVE_COUNT + HEROIC.waves).fill(0);
+  const cards: string[] = [];
   let hp = g.hp, tick = 0, wave = 0;
   while (g.phase === 'build' || g.phase === 'wave') {
-    if (g.phase === 'build') { buy(); wave = g.wave; g.startWave(); }
+    if (g.phase === 'build') {
+      if (g.offer) {
+        const of = g.offer, pick = bot.blind || bot.cards === 'random' ? of[Math.floor(r() * 3)] : bot.cards === 'gold' ? of[2] : [...of].map((b) => ({ b, v: cardWorth(b) * Math.exp((r() - 0.5) * bot.slip) })).sort((a, b) => b.v - a.v)[0].b;
+        cards.push(pick.id); g.choose(pick.id);
+      }
+      buy(); wave = g.wave; g.startWave(); }
     g.update(60);
-    lost[wave] += hp - g.hp; hp = g.hp;
+    lost[wave] += Math.max(0, hp - g.hp); hp = g.hp;
     if (g.phase !== 'wave' || ++tick % 25) continue;
     if (tick % 100 === 0) buy();
     if (bot.oil && g.oilCd <= 0) { // where it catches the most, once it catches enough
@@ -105,7 +141,7 @@ function play(siege: number, bot: Bot, roll: number, forced?: string) {
       if (at) g.pourOil(at.x, at.y);
     }
   }
-  return { won: g.result!.won, hp: g.result!.hp, wave: g.result!.wave, lost, twist: twist.id, heroes: g.defenders.map((d) => `${d.type}${d.level === 2 ? `/${DEFENDERS[d.type].paths[d.path].name}` : ''}`) };
+  return { won: g.result!.won, hp: g.result!.hp, wave: g.result!.wave, lost, twist: twist.id, cards, heroes: g.defenders.map((d) => `${d.type}${d.level === 2 ? `/${DEFENDERS[d.type].paths[d.path].name}` : ''}`) };
 }
 
 const self = fileURLToPath(import.meta.url), args = process.argv.slice(2);
@@ -114,9 +150,10 @@ if (args[0] === '--part') {
   for (let s = +from; s < +to; s++) for (let k = 0; k < +tries; k++) out.push(play(s, BOTS[bot], k, twist));
   process.stdout.write(JSON.stringify(out));
 } else {
-  const days = Number(args[0] ?? 24), tries = Number(args[1] ?? 1), size = Math.ceil(days / 4), FIRST = 8;
+  const days = Number(args[0] ?? 24), tries = Number(args[1] ?? 1), size = Math.max(12, Math.ceil(days / 4)), FIRST = 8;
   // the last rows play every twist on the same days, so that they compare fairly
-  const ROWS = [...Object.keys(BOTS), ...[PLAIN, ...TWISTS].map((t) => `careful@${t.id}`)];
+  const only = args[2]?.split(',');
+  const ROWS = [...Object.keys(BOTS), ...[PLAIN, ...TWISTS].map((t) => `careful@${t.id}`)].filter((r) => !only || only.some((q) => r.startsWith(q)));
   const jobs = ROWS.flatMap((name) => Array.from({ length: Math.ceil(days / size) }, (_, k) => ({ name, from: FIRST + k * size, to: FIRST + Math.min(days, (k + 1) * size) })));
   const got: Record<string, ReturnType<typeof play>[]> = {};
   const next = async (): Promise<void> => {
@@ -135,10 +172,14 @@ if (args[0] === '--part') {
   console.log(`${days} days from siege ${FIRST}, ${tries} tries each\n${'player'.padEnd(17)}wins  hearts left  hearts lost per wave (average)`);
   for (const name of ROWS) {
     const rs = got[name], won = rs.filter((q) => q.won);
-    console.log(name.replace('careful@', '  ').padEnd(17), pct(won.length, rs.length), (won.reduce((a, q) => a + q.hp, 0) / Math.max(1, won.length)).toFixed(1).padStart(8), '     ', Array.from({ length: WAVE_COUNT }, (_, w) => (rs.reduce((a, q) => a + q.lost[w], 0) / rs.length).toFixed(1).padStart(4)).join(' '));
+    console.log(name.replace('careful@', '  ').padEnd(17), pct(won.length, rs.length), (won.reduce((a, q) => a + q.hp, 0) / Math.max(1, won.length)).toFixed(1).padStart(8), '     ', Array.from({ length: WAVE_COUNT + (BOTS[name]?.heroic ? HEROIC.waves : 0) }, (_, w) => (rs.reduce((a, q) => a + q.lost[w], 0) / rs.length).toFixed(1).padStart(4)).join(' '));
   }
-  const all = [...got.careful, ...got.expert];
+  const all = [...(got.careful ?? []), ...(got.expert ?? [])];
+  if (!all.length) process.exit();
   const used: Record<string, number> = {};
   for (const q of all) for (const h of q.heroes) used[h] = (used[h] ?? 0) + 1 / all.length;
+  const taken: Record<string, number> = {};
+  for (const q of all) for (const h of q.cards) taken[h] = (taken[h] ?? 0) + 1 / all.length;
+  console.log('\ncards taken (careful, expert):', Object.entries(taken).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v.toFixed(2)}`).join(', '));
   console.log('\nheroes at the end (careful, expert):', Object.entries(used).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v.toFixed(1)}`).join(', '));
 }

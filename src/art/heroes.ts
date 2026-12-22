@@ -147,7 +147,7 @@ type Pose = {
   head: Box; chest: Box; left: [number, number]; right: [number, number];
   torso?: Box; bow?: (x: number, y: number) => boolean;
 };
-type Dresser = (pc: LitCanvas, level: 1 | 2, alt: boolean, at: { pose: Pose; head: Shift; chest: Shift; sway: number }) => void;
+type Dresser = (pc: LitCanvas, level: 0 | 1 | 2, alt: boolean, at: { pose: Pose; head: Shift; chest: Shift; sway: number; frame: number }) => void;
 export const within = (b: Box, x: number, y: number) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
 
 /** Recolour every painted pixel that does not glow; return null to leave it alone. */
@@ -224,7 +224,88 @@ const dressIce: Dresser = (pc, level, alt, { pose, head, chest, sway }) => {
   }
 };
 
+/** A sword from the hilt at (x, y); `turn` in degrees, 0 = straight ahead, 90 = up. Notched, not shiny. */
+function sword(pc: LitCanvas, x: number, y: number, turn: number, long: number, tones: Tones, grip: string): void {
+  const a = (-turn * Math.PI) / 180, ux = Math.cos(a), uy = Math.sin(a), px = -uy, py = ux;
+  for (let k = 0; k <= long * 2; k++) {
+    const d = 2 + k / 2, w = d > long - 1 ? 0 : 1;
+    for (let q = 0; q <= w; q++) {
+      const worn = (Math.floor(d) * 7) % 11 === 3;
+      pc.set(Math.round(x + ux * d + px * q), Math.round(y + uy * d + py * q), q ? tones[worn ? 3 : 2] : tones[worn ? 1 : 0]);
+    }
+  }
+  for (let q = -2; q <= 3; q++) pc.set(Math.round(x + ux * 1.5 + px * q), Math.round(y + uy * 1.5 + py * q), q < 1 ? '#8c7146' : '#5c4930');
+  for (let d = 0; d >= -3; d--) pc.set(Math.round(x + ux * d), Math.round(y + uy * d), d === -3 ? '#8c7146' : grip);
+}
+
+/** A battered shield: planks or iron inside a dark rim, a painted pale down the middle, a dull boss. */
+function shield(pc: LitCanvas, cx: number, cy: number, w: number, h: number, round: boolean, field: Tones, mark: string): void {
+  const inside = (x: number, y: number) => {
+    const u = (x - cx) / (w / 2), v = (y - cy) / (h / 2);
+    return round ? u * u + v * v <= 1 : Math.abs(v) <= 1 && Math.abs(u) <= (v < 0.05 ? 1 : Math.sqrt(Math.max(0, 1 - ((v - 0.05) / 0.95) ** 1.7)));
+  };
+  const wear = rng(w * 31 + h);
+  for (let y = Math.floor(cy - h / 2); y <= cy + h / 2; y++) for (let x = Math.floor(cx - w / 2); x <= cx + w / 2; x++) {
+    if (!inside(x, y)) continue;
+    const rim = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([i, j]) => !inside(x + i, y + j)), n = wear();
+    const lit = (x - cx) / w + (y - cy) / h; // light from the upper left
+    let c: string = field[Math.max(0, Math.min(3, Math.round(1.4 + lit * 2.4 + (n - 0.5) * 1.1)))];
+    if (Math.abs(x - cx) < 1.2 && n > 0.16) c = glaze(c, mark, 1.35, 0.12);
+    if (rim) c = lit < -0.15 ? '#8b8a86' : lit < 0.3 ? '#5d5c5a' : '#3a3937';
+    pc.set(x, y, c);
+  }
+  for (const [i, j, c] of [[0, 0, '#a5a39c'], [1, 0, '#76746f'], [0, 1, '#76746f'], [1, 1, '#45433f']] as const) pc.set(Math.round(cx) + i, Math.round(cy) - 1 + j, c);
+}
+
+const STEEL: Tones = ['#c9ccc8', '#9a9e9e', '#6b6f72', '#45484c'], IRON: Tones = ['#8d8e8c', '#676869', '#484a4d', '#303236'], PLANK: Tones = ['#8a6d4a', '#6c5338', '#4f3c2a', '#37291e'];
+/** Sword arm on each frame: where the hand is and how the blade is turned. */
+const IDLE_ARM: [number, number, number] = [25, 25, 78];
+const STRIKE_ARM: [number, number, number][] = [[33, 18, -14], [33, 25, -38], [33, 26, 20], [33, 26, 62]];
+
+/** Man-at-arms in mail -> knight in plate -> warden behind a tall shield, or champion with a long blade. Same body as the archer. */
+const dressKnight: Dresser = (pc, level, alt, { pose, head, chest, sway, frame }) => {
+  const strike = pose === POSES.knight_attack, b = pose.head, hx = PAD.x + head.dx, hy = PAD.top + head.dy;
+  // no bow, no quiver
+  for (let y = 0; y < pc.h; y++) for (let x = 0; x < pc.w; x++) {
+    const rx = x - PAD.x, ry = y - PAD.top;
+    if (pose.bow!(rx, ry) || (strike && frame % 4 > 0 && rx >= 30 && ry < 23) || (rx - head.dx < b[0] - 1 && ry - head.dy < b[3] + 1)) pc.clear(x, y);
+  }
+  const cape = level === 0 ? '#80694a' : level === 1 ? '#7d6335' : alt ? '#6a4431' : '#a3987e', plate = level < 2 ? '#a0a3a2' : alt ? '#7e7f80' : '#66686b';
+  recolour(pc, (c, { h, s, l }, x, y) => {
+    const cx = x - chest.dx, cy = y - chest.dy, cloth = h > 46 && h < 200 && s > 0.1;
+    if (within([b[0] - 1, b[1] - 3, b[2] + 1, b[3]], x - head.dx, y - head.dy)) return glaze(c, plate, l > 0.55 ? 0.92 : level < 2 ? 1.35 : 1.15, 0.05);
+    if (level > 0 && cloth && within([pose.left[0] - 3, pose.left[1] - 2, pose.left[0] + 3, pose.left[1] + 4], cx, cy)) return glaze(c, plate, 1.1, 0.06);
+    if (cloth) return glaze(c, cape, 0.95, 0.08);
+    if (within([pose.torso![0], pose.torso![1], pose.torso![2], pose.torso![3] - 1], cx, cy)) return glaze(c, level ? plate : '#8d8f8c', level ? 1.6 : (x + y) % 2 ? 1.35 : 1.8, 0.05); // rings of mail, or plate
+    if (y > pose.torso![3] + chest.dy) return (y > 41 || level > 0) && l < 0.62 ? glaze(c, plate, 1.2, 0.12) : glaze(c, '#5d4c3a', 0.9);
+    return l < 0.6 ? glaze(c, '#6a5a48', 0.95, 0.15) : null;
+  });
+  // the helmet closes over the face: a dark slit, breaths below it, a ridge that catches the light
+  const eye = hy + b[1] + 7;
+  for (let x = b[0] + 3; x <= b[2] - 1; x++) if (pc.get(hx + x, eye) !== null) { pc.set(hx + x, eye, '#17181b'); if (pc.get(hx + x, eye - 1)) pc.set(hx + x, eye - 1, level === 2 ? DYE.brass : '#b4b6b2'); }
+  for (const [i, j] of [[-2, 3], [0, 3], [-1, 5]]) if (pc.get(hx + b[2] - 2 + i, eye + j)) pc.set(hx + b[2] - 2 + i, eye + j, '#2b2d30');
+  if (level > 0) for (let y = b[1]; y < b[1] + 6; y++) { const x = hx + Math.round((b[0] + b[2]) / 2) + 1; if (pc.get(x, hy + y)) pc.set(x, hy + y, y % 3 ? '#b9bbb6' : '#8c8e8c'); }
+  const [lx, ly, rx, ry] = shoulders(pose, chest);
+  if (level === 1) mantle(pc, lx, ly - 1, rx - 1, ry, WOLF, 1, [3, 4], 5);
+  if (level === 2) cloak(pc, lx - 2, rx, ly + 3, pc.h - 8, 2, alt ? ['#74503a', '#573b2b', '#3e2b21', '#271d18'] : ['#a99d83', '#82775f', '#5c5444', '#3a352b'], sway, 11);
+  const [ax, ay, turn] = strike ? STRIKE_ARM[frame % 4] : IDLE_ARM, drift = strike ? 0 : chest.dy;
+  sword(pc, PAD.x + ax, PAD.top + ay + drift, turn, level === 2 && alt ? 21 : level ? 17 : 15, level ? STEEL : IRON, '#4a3526');
+  const sx = PAD.x + (strike ? 14 : 9) + chest.dx, sy = PAD.top + (strike ? 29 : 27) + chest.dy;
+  if (level === 0) shield(pc, sx, sy, 11, 12, true, PLANK, '#80694a');
+  else if (level === 1) shield(pc, sx, sy, 11, 16, false, PLANK, '#a3803e');
+  else if (alt) shield(pc, sx, sy, 10, 11, true, IRON, '#7a5038');
+  else shield(pc, sx, sy + 2, 14, 23, false, IRON, '#b9ad92');
+};
+
 const POSES: Record<string, Pose> = {
+  knight: {
+    head: [11, 2, 21, 13], chest: [10, 14, 22, 30], left: [12, 14], right: [21, 15], torso: [11, 16, 21, 27],
+    bow: (x, y) => (x >= 26 && y < 23) || (x >= 23 && y > 26 && y < 36 && x > 24) || x >= 28,
+  },
+  knight_attack: {
+    head: [15, 7, 24, 16], chest: [16, 21, 25, 38], left: [14, 18], right: [25, 18], torso: [15, 20, 25, 31],
+    bow: (x, y) => y < 40 && (x >= 35 || (x >= 28 && (y < 15 || y > 28))),
+  },
   archer: {
     head: [11, 2, 21, 13], chest: [10, 14, 22, 30], left: [12, 14], right: [21, 15], torso: [11, 16, 21, 27],
     bow: (x, y) => (x >= 26 && y < 23) || (x >= 24 && y > 26 && y < 34),
@@ -236,13 +317,13 @@ const POSES: Record<string, Pose> = {
   mage: { head: [11, 2, 21, 12], chest: [9, 14, 21, 27], left: [10, 15], right: [21, 15] },
   icewizard: { head: [11, 3, 27, 14], chest: [7, 20, 24, 36], left: [11, 21], right: [25, 22] },
 };
-const DRESSERS: Record<DefType, Dresser> = { archer: dressArcher, mage: dressMage, icewizard: dressIce };
+const DRESSERS: Record<DefType, Dresser> = { archer: dressArcher, mage: dressMage, icewizard: dressIce, knight: dressKnight };
 
 /** Finished frames. The mage and ice wizard attack with their idle frames, and the menu reuses them too. */
 const wardrobe = new Map<string, LitCanvas>();
 
 /** One frame of a hero dressed for `level`. `pose` names the sheet's entry in POSES. */
-export function heroFrame(type: DefType, pose: string, sheet: IndexedSheet, level: 1 | 2 | 3, frame: number): LitCanvas {
+export function heroFrame(type: DefType, pose: string, sheet: IndexedSheet, level: HeroLevel, frame: number): LitCanvas {
   const key = `${pose} ${level} ${frame}`, done = wardrobe.get(key);
   if (done) return done;
   const p = POSES[pose], src = rawFrame(sheet, frame);
@@ -250,7 +331,7 @@ export function heroFrame(type: DefType, pose: string, sheet: IndexedSheet, leve
   pc.paste(src, PAD.x, PAD.top);
   pc.emissive.paste(src.emissive, PAD.x, PAD.top);
   pc.lights = src.lights.map((l) => ({ ...l, x: l.x + PAD.x, y: l.y + PAD.top }));
-  DRESSERS[type](pc, level === 1 ? 1 : 2, level === 3, { pose: p, head: track(sheet, frame, p.head), chest: track(sheet, frame, p.chest), sway: Math.sin((frame / sheet.frames.length) * Math.PI * 2) * 1.6 });
+  DRESSERS[type](pc, level === 3 ? 2 : level, level === 3, { frame, pose: p, head: track(sheet, frame, p.head), chest: track(sheet, frame, p.chest), sway: Math.sin((frame / sheet.frames.length) * Math.PI * 2) * 1.6 });
   selectiveOutline(pc, 0.8);
   wardrobe.set(key, pc);
   return pc;

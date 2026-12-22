@@ -1,7 +1,7 @@
 // Everything is saved in the browser; there is no server.
 import { TRIES_PER_DAY } from './config';
 
-export type Attempt = { score: number; won: boolean; wave: number; hp: number };
+export type Attempt = { score: number; won: boolean; wave: number; hp: number; heroic?: boolean };
 export type DayRecord = { triesUsed: number; best: number; attempts: Attempt[] };
 export type Stats = { played: number; wins: number; streak: number; maxStreak: number; lastDay: string | null };
 

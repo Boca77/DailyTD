@@ -348,6 +348,50 @@ button { font-family: inherit; }
 .scroll-actions { display: flex; flex-direction: column; gap: 10px; align-items: center; }
 .scroll-actions .bar-note { color: var(--text); }
 
+/* ---------------------------------------------------------------- reward cards */
+
+.reward {
+  position: absolute;
+  z-index: 6;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(320px, 92vw);
+  padding: 10px;
+  background: linear-gradient(#6c4e36, #4a382b);
+  border: 2px solid var(--ink);
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 2px #96704a, 0 4px 0 var(--ink);
+  animation: fade 0.25s ease-out;
+}
+.reward-title { font-size: 11px; text-align: center; padding: 2px 4px 8px; }
+.reward-cards { display: flex; flex-direction: column; gap: 6px; }
+.reward-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  text-align: left;
+  color: #302723;
+  background: var(--parch);
+  border: 2px solid var(--ink);
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 2px var(--parch-dark);
+  cursor: pointer;
+}
+.reward-card:hover { background: #f1dfbb; }
+.reward-card:active { transform: translateY(1px); }
+.reward-card:focus-visible { outline: 2px solid #ffe070; outline-offset: 2px; }
+.reward-card svg { flex: none; }
+.reward-text { display: flex; flex-direction: column; gap: 2px; }
+.reward-kind { font-size: 8px; letter-spacing: 0.15em; text-transform: uppercase; opacity: 0.7; }
+.reward-name { font-size: 13px; color: #942d24; }
+.reward-blurb { font-size: 10px; line-height: 1.35; }
+.reward-have { font-size: 9px; line-height: 1.4; text-align: center; padding: 8px 4px 2px; opacity: 0.9; }
+.menu-high { font-size: 9px; line-height: 1.4; padding: 0 4px 3px; color: var(--gold); }
+.action.heroic { background: linear-gradient(#54595e, #2f3337); }
+.scroll-heroic { font-size: 9px; margin: -4px 0 2px; }
+
 /* On tall screens the castle is at the top, and building spots reach down to the bar. */
 @media (max-aspect-ratio: 1/1) {
   .preview { position: fixed; top: calc(max(10px, env(safe-area-inset-top)) + 74px); left: 50%; transform: translateX(-50%); width: max-content; }
@@ -386,6 +430,17 @@ button { font-family: inherit; }
   .preview-foe { font-size: 14px; }
   .preview-news { font-size: 11px; }
   .oil { font-size: 15px; }
+  .reward { width: 640px; padding: 14px; }
+  .reward-title { font-size: 16px; padding-bottom: 12px; }
+  .reward-cards { flex-direction: row; align-items: stretch; }
+  .reward-card { flex: 1 1 0; flex-direction: column; text-align: center; padding: 14px 12px; }
+  .reward-text { gap: 5px; }
+  .reward-kind { font-size: 9px; }
+  .reward-name { font-size: 16px; }
+  .reward-blurb { font-size: 12px; }
+  .reward-have { font-size: 11px; padding-top: 12px; }
+  .menu-high { font-size: 11px; }
+  .scroll-heroic { font-size: 11px; }
   .notice-stats { font-size: 10px; }
   .notice-stats span { font-size: 22px; }
   .scroll { width: 400px; padding: 26px 26px 20px; }

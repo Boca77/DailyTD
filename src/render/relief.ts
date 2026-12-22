@@ -1,4 +1,4 @@
-// The lie of the land as seen on screen. Rules know only a flat map; the picture lifts every
+// The lie of the land as seen on screen. Distances are measured on a flat map; the picture lifts every
 // point of the ground by the height of the hills there, so the road climbs and dips.
 import type { Pt } from '../game/layout';
 
@@ -21,7 +21,7 @@ export class Relief {
     for (let j = 0; j < rows; j++) for (let k = 0; k < this.w; k++) {
       const x = k * G, y = j * G;
       let h = 0;
-      for (const q of hills) h += q.h * Math.exp(-((x - q.x) ** 2 + ((y - q.y) * 1.15) ** 2) / (q.r * q.r));
+      for (const q of hills) h += q.h * Math.exp(-((x - q.x) ** 2 + (y - q.y) ** 2) / (q.r * q.r));
       // level at the horizon and around the castle
       const far = ease((y - groundTop - 6) / 60), castle = ease((Math.hypot((x - gate.x) / 1.5, y - gate.y + 20) - 62) / 60);
       this.field[j * this.w + k] = h * far * castle;

@@ -107,3 +107,40 @@ export function walkerFrame(type: Walker, sheet: IndexedSheet, look: number, fra
   selectiveOutline(pc, 0.8);
   return pc;
 }
+
+/** Room above the warlord for his banner. */
+export const WARLORD_TOP = 16;
+/** The warlord: an orc a head taller, in blackened plate and bear fur, with a torn war banner on his back. */
+export function warlordFrame(sheet: IndexedSheet, frame: number): LitCanvas {
+  const src = rawFrame(sheet, frame), pc = new LitCanvas(src.w + PAD.x * 2, src.h + WARLORD_TOP);
+  const head = track(sheet, frame, [18, 8, 31, 22]), chest = track(sheet, frame, [11, 17, 30, 32]);
+  pc.paste(src, PAD.x, WARLORD_TOP);
+  for (let y = 0; y < src.h; y++) for (let x = 0; x < src.w; x++) {
+    const px = x + PAD.x, py = y + WARLORD_TOP, c = pc.get(px, py);
+    if (!c) continue;
+    const { h, s, l } = hsl(c), hx = x - head.dx, hy = y - head.dy, cx = x - chest.dx, cy = y - chest.dy;
+    const put = (n: string | null) => { if (n) pc.set(px, py, n); };
+    if (hy <= 16 && hx <= 22 && !(hx >= 19 && hy >= 6)) { put(l > 0.24 ? glaze(c, '#8f8d88', 1, 0.08) : clean(c, h, s) ?? glaze(c, '#3c3632', 0.9, 0.2)); continue; } // axe
+    if (within([19, 6, 29, 13], hx, hy) && l > 0.08) { put(glaze(c, '#4d4c50', hy === 13 ? 0.6 : 1.15, 0.04)); continue; } // iron cap
+    if (within([14, 18, 29, 30], cx, cy) && l > 0.1) { put(glaze(c, '#4c4b50', 0.95 + ((cy * 7) % 5 === 0 ? -0.25 : 0), 0.05)); continue; } // blackened plate
+    if (cy > 46) { put(glaze(c, '#4b484a', 1.05, 0.08)); continue; } // greaves
+    if (cy >= 32 && cy <= 46 && cx >= 13 && cx <= 31 && (h < 56 || s < 0.16) && l < 0.62) { put(glaze(c, '#63302a', 0.66, 0.06)); continue; } // kilt
+    if (h < 48 && s > 0.2 && l < 0.4) { put(glaze(c, '#5b4636', 0.95, 0.15)); continue; }
+    put(l > 0.13 ? glaze(c, '#626b45', 0.92, 0.1) : clean(c, h, s));
+  }
+  mantle(pc, PAD.x + 11 + chest.dx, WARLORD_TOP + 18 + chest.dy, PAD.x + 27 + chest.dx, WARLORD_TOP + 21 + chest.dy, BEAR, 6, [11, 13], 21);
+  // the banner stands behind him, so it only fills what is still empty
+  const behind = (x: number, y: number, c: string) => { if (pc.get(x, y) === null) pc.set(x, y, c); };
+  const bx = PAD.x + 6 + chest.dx, by = 1 + Math.max(0, chest.dy + 1), tones = ['#7e3a30', '#642b26', '#4a201e', '#321818'];
+  for (let y = by; y < WARLORD_TOP + 30; y++) { behind(bx + Math.round((y - by) / 9), y, '#6b523e'); behind(bx + 1 + Math.round((y - by) / 9), y, '#3a2c23'); }
+  for (let i = -12; i <= 1; i++) behind(bx + i, by + 2, i % 4 ? '#5b4636' : '#7a6048');
+  for (let i = 0; i < 12; i++) {
+    const x = bx - 1 - i, long = 19 - ((i * 5) % 7) - (i % 3 === 1 ? 3 : 0), fold = Math.sin(i * 0.9 + (frame * Math.PI) / 4);
+    for (let j = 0; j < long; j++) {
+      const mark = Math.abs(i - 5.5) + Math.abs(j - 7) * 0.8, bone = mark < 3.6 && mark > 1.7; // a rough ring, faded
+      behind(x, by + 3 + j, bone ? (fold > 0 ? '#a99a7c' : '#85775f') : tones[Math.max(0, Math.min(3, Math.round(1.3 - fold * 0.9 + j / 14)))]);
+    }
+  }
+  selectiveOutline(pc, 0.8);
+  return pc;
+}

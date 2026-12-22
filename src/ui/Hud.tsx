@@ -19,13 +19,13 @@ export function Hud({ snap, triesLeft, siege, twist }: Props) {
           ))}
         </div>
         <span className="hud-sub">
-          Siege #{siege}
+          {snap.heroic ? 'Heroic' : 'Siege'} #{siege}
           {inGame && <> · Wave {Math.min(snap.wave + 1, snap.waveCount)}/{snap.waveCount}</>}
         </span>
         {inGame && twist.name && <span className="hud-sub twist" title={twist.text}>{twist.name}</span>}
         {inGame && (
           <span className={`keep-hp ${snap.hp <= 5 ? 'low' : ''}`}>
-            ♥ {snap.hp}/{KEEP_HP}
+            ♥ {snap.hp}{snap.hp <= KEEP_HP && `/${KEEP_HP}`}
           </span>
         )}
       </div>

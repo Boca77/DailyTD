@@ -5,7 +5,9 @@ import { WavePreview } from './WavePreview';
 
 type Torch = { on: boolean; toggle: () => void };
 type Props = {
-  game: Game; snap: Snapshot; triesLeft: number; onStart: () => void;
+  game: Game; snap: Snapshot; triesLeft: number; onStart: (heroic?: boolean) => void;
+  /** the day's siege is won, so the heroic one is open */
+  heroicOpen: boolean;
   /** Free practice round (temporary) */
   onReplay: () => void;
   torch: Torch | null;
@@ -67,7 +69,7 @@ function useCountdown(active: boolean): string {
   return `${p(Math.floor(s / 3600))}:${p(Math.floor((s % 3600) / 60))}:${p(s % 60)}`;
 }
 
-export function BottomBar({ game, snap, triesLeft, onStart, onReplay, torch }: Props) {
+export function BottomBar({ game, snap, triesLeft, onStart, onReplay, torch, heroicOpen }: Props) {
   const done = triesLeft <= 0 && (snap.phase === 'ready' || snap.phase === 'won' || snap.phase === 'lost');
   const countdown = useCountdown(done);
   let content: React.ReactNode = null;
@@ -84,18 +86,23 @@ export function BottomBar({ game, snap, triesLeft, onStart, onReplay, torch }: P
       </div>
     );
   } else if (snap.phase === 'ready') {
-    content = <button className="action" onClick={onStart}>Defend ▶</button>;
+    content = (
+      <div className="bar-row">
+        <button className="action" onClick={() => onStart()}>Defend ▶</button>
+        {heroicOpen && <button className="action heroic" onClick={() => onStart(true)}>Heroic ▶</button>}
+      </div>
+    );
   } else if (snap.phase === 'build') {
     content = (
       <>
         {snap.wave === 0 && game.defenders.length === 0 && <div className="bar-hint">Tap a glowing spot to place a defender</div>}
-        <WavePreview game={game} wave={snap.wave} />
-        <div className="bar-row">
+        <WavePreview game={game} wave={snap.wave} version={snap.version} />
+        {!snap.offer && <div className="bar-row">
           <button className="action" onClick={() => { game.select(null); game.startWave(); }}>
             {snap.wave === 0 ? 'Start wave 1 ▶' : `Wave ${snap.wave + 1} ▶`}
           </button>
           {torch && <TorchButton {...torch} />}
-        </div>
+        </div>}
       </>
     );
   } else if (snap.phase === 'wave') {

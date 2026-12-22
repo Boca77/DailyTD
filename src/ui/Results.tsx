@@ -2,11 +2,11 @@ import { useState } from 'react';
 import type { Result } from '../game/game';
 import type { Daily } from '../game/daily';
 import type { DayRecord } from '../game/storage';
-import { KEEP_HP, TRIES_PER_DAY, WAVE_COUNT } from '../game/config';
+import { HEROIC, KEEP_HP, TRIES_PER_DAY, WAVE_COUNT } from '../game/config';
 
 type Props = {
   result: Result; record: DayRecord; daily: Daily; triesLeft: number;
-  onRetry: () => void;
+  onRetry: (heroic?: boolean) => void;
   /** Free practice round that is not saved (temporary). */
   onReplay: () => void;
   practice: boolean;
@@ -15,22 +15,24 @@ type Props = {
 function shareText(daily: Daily, record: DayRecord): string {
   const best = record.attempts.reduce((a, b) => (b.score > a.score ? b : a), record.attempts[0]);
   const bestTry = record.attempts.indexOf(best) + 1;
-  const row = Array.from({ length: WAVE_COUNT }, (_, i) => {
+  const waves = WAVE_COUNT + (best.heroic ? HEROIC.waves : 0);
+  const row = Array.from({ length: waves }, (_, i) => {
     const w = i + 1;
     if (best.won || w < best.wave) return '🟩';
     if (w === best.wave) return '🟥';
     return '⬛';
   }).join('');
   return [
-    `Daily Keep #${daily.siege} 🏰`,
+    `Daily Keep #${daily.siege} 🏰${best.heroic ? ' Heroic' : ''}`,
     `Best: ${best.score.toLocaleString()} (try ${bestTry}/${TRIES_PER_DAY})`,
     row,
-    best.won ? `❤️ ${best.hp}/${KEEP_HP}` : `Fell on wave ${best.wave}`,
+    best.won ? `❤️ ${best.hp}${best.hp <= KEEP_HP ? `/${KEEP_HP}` : ''}` : `Fell on wave ${best.wave}`,
   ].join('\n');
 }
 
 export function Results({ result, record, daily, triesLeft, onRetry, onReplay, practice }: Props) {
   const [copied, setCopied] = useState(false);
+  const heroicOpen = record.attempts.some((a) => a.won);
   const isBest = !practice && result.score >= record.best;
   const share = async () => {
     const text = shareText(daily, record);
@@ -42,9 +44,9 @@ export function Results({ result, record, daily, triesLeft, onRetry, onReplay, p
   return (
     <div className="results-backdrop" onPointerDown={(e) => e.stopPropagation()}>
       <div className="scroll">
-        <div className="scroll-title">{result.won ? 'Victory!' : 'The keep has fallen'}</div>
+        <div className="scroll-title">{result.won ? (result.heroic ? 'Heroic victory!' : 'Victory!') : 'The keep has fallen'}</div>
         <div className="scroll-sub">
-          {result.won ? `All ${WAVE_COUNT} waves held` : `Overrun on wave ${result.wave}`} · {result.kills} foes defeated
+          {result.won ? `All ${result.wave} waves held` : `Overrun on wave ${result.wave}`} · {result.kills} foes defeated
         </div>
         <table className="scroll-table">
           <tbody>
@@ -59,7 +61,15 @@ export function Results({ result, record, daily, triesLeft, onRetry, onReplay, p
         </div>
         <div className="scroll-actions">
           {triesLeft > 0 ? (
-            <button className="action" onClick={onRetry}>Try again ({triesLeft} left)</button>
+            <>
+              {heroicOpen && (
+                <>
+                  <button className="action heroic" onClick={() => onRetry(true)}>Heroic siege ▶</button>
+                  <div className="scroll-heroic">{HEROIC.waves} more waves, a second warlord, another dragon. Points count {HEROIC.score}×</div>
+                </>
+              )}
+              <button className="action" onClick={() => onRetry()}>{heroicOpen ? 'Normal' : 'Try again'} ({triesLeft} left)</button>
+            </>
           ) : (
             <div className="bar-note">No tries left today</div>
           )}
