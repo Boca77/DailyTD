@@ -1,0 +1,17 @@
+{
+  "name": "Daily Keep",
+  "short_name": "Daily Keep",
+  "description": "One new siege every day, the same for everyone. Five tries to hold the keep.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#363d26",
+  "theme_color": "#4279c9",
+  "categories": ["games"],
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

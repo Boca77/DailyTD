@@ -69,7 +69,7 @@ Screen changes are camera moves (pan or zoom) inside one continuous world, never
 ## 3. Core loop
 
 1. Open the page and see today's kingdom, the notice and the remaining banners.
-2. Tap `DEFEND` to start an attempt with the starting gold.
+2. Tap `DEFEND` to start an attempt with the starting gold, and choose one power for the siege.
 3. Build or upgrade towers on fixed plots, then start a wave (or wait for the timer).
 4. After each wave you hold, pick one of three reward cards.
 5. Survive 10 waves (a warlord in wave 5, the dragon in wave 10), or the keep falls.
@@ -83,7 +83,7 @@ Screen changes are camera moves (pan or zoom) inside one continuous world, never
 
 ---
 
-## 4. Daily system (no database)
+## 4. Daily system
 
 - **Seed:** the player's local date, `YYYY-MM-DD`, hashed into a PRNG seed (e.g. mulberry32). Everyone on the same date gets the same siege.
 - **Reset:** at the player's local midnight, like Wordle.
@@ -91,7 +91,17 @@ Screen changes are camera moves (pan or zoom) inside one continuous world, never
 - **Saved data:** `localStorage` only, under a key such as `dailykeep:v1:<date>` → `{ triesUsed, bestScore, attempts: [...] }`.
 - **Tries:** an attempt counts the moment it starts, so refreshing doesn't give a free retry.
 - Streaks and stats (days played, best ever) are also kept in `localStorage`.
-- Leaderboards and anti-cheat are out of scope until there is a backend.
+- **Chronicle** (`src/ui/Chronicle.tsx`): a calendar of past days with the best result of each, and the badges. A past day can be played again as free practice.
+- **Badges** (`src/game/badges.ts`): 15, won only in the day's own siege, kept in the browser with the date. The results show new ones, the days in a row and what comes tomorrow.
+- **Sharing:** the result text ends with a link to the game. The link shows `public/share.jpg` (its full address comes from Netlify's `URL` when building). `public/manifest.webmanifest` lets phones put the game on the home screen.
+
+### Friends board
+
+- A **group** is a random six-letter code; anyone with the code or the link (`/?group=CODE`) can join with a name. No accounts. Nothing is sent before a player joins.
+- **Same rules everywhere:** a wave runs in fixed steps of 10 ms whatever the screen or speed, and positions are rounded, so the same moves always give the same siege (`src/game/replay.ts`). Never use `Math.random`, clocks or unrounded sines in `src/game`.
+- **Cheating:** the browser sends the moves of the day's best siege, about 2 KB. The server plays them again and stores its own result; a score that is only claimed is ignored. The board cannot see how many tries someone used, because tries are kept in the browser.
+- **Storage:** Netlify Blobs, one entry per group with its members and the last 7 days. Members who have not played for 45 days are dropped. Leaving removes the player's name and scores. A player is known by a random secret in their browser, stored only as a hash.
+- **New rules in the middle of a day:** scores already stored stay; a siege played with the old rules is refused if it no longer works out.
 
 ---
 
@@ -136,6 +146,14 @@ Each has 3 levels, and the third is a choice between two trainings, each with it
 | Knight | Warden: holds a crowd behind a tall shield | Champion: sweeping blows hit everyone he holds |
 
 **Boiling oil:** once a wave runs, the castle can throw a pot at any stretch of road. It ignores armour and burns for a few seconds, then needs 38 seconds of battle to heat up again.
+
+**Power** (`src/game/powers.ts`): chosen once before the first wave. One use, and one more after every fifth wave held.
+
+| Power | What it does |
+|---|---|
+| Arrow rain | Volleys on one stretch of road for 2.4 seconds. Hits flyers too, armour stops most of it |
+| Castle guard | Two guards block a piece of road for 15 seconds |
+| Winter bell | Freezes everyone on foot for 2.6 seconds; bosses only slow down |
 
 **Reward cards** (`src/game/boons.ts`): after each wave the player picks one of three: one for the heroes, one for the castle, one for the purse. The three offered after a given wave are the same for everyone that day; they last for the attempt and stack. The next wave is shown while choosing.
 
@@ -206,8 +224,8 @@ Losing still scores everything earned up to that point, so every try counts towa
 - **World rendering:** one full-window `<canvas>` (2D context) with `imageSmoothingEnabled = false` and whole-number scaling. The game loop runs outside React, with a fixed timestep (`requestAnimationFrame`).
 - **UI:** React components layered over the canvas (HUD panels, notice, build menu, scroll). The game engine and React communicate through a small store (e.g. Zustand) or an event emitter.
 - **Effects:** weather particles and the CRT scanlines in the canvas or as CSS overlays.
-- **Storage:** `localStorage`. No backend, no database.
-- **Deploy:** any static host (GitHub Pages, Netlify, Vercel).
+- **Storage:** `localStorage`; the friends board uses Netlify Blobs.
+- **Deploy:** Netlify (edge function for the weather, function for the friends board).
 
 ```
 src/
@@ -228,6 +246,7 @@ src/
 - **Depth:** the sun is front-left, everywhere. Far things are smaller and veiled in the mood's `HAZE` colour in flat steps (`airAt` in `terrain.ts`), never blurred. Ground has swells and rocky ledges, which keep away from the road, defender spots and buildings. Everything standing throws a long shadow to the right (`dx`/`dy` on a shadow). Buildings show two sides: a lit front and a shaded gable, with doors and windows set back. Dark leaves along the bottom edge frame the view but never cover the road or a defender spot.
 - **Hero levels:** `src/art/heroes.ts` re-tints the original painting and adds rough cloth and fur. Each level must be obvious at game size: a new main colour at every level, a close collar at level 2, a slightly larger one and a narrow cloak at level 3. Keep the body lean and believable: worn, muted, no bulky shoulders, shiny gold, horns, wings or floating props. Archer: green scout, steel helmet and breastplate, black steel with bear fur and an oxblood cloak. Mage: purple, wine red with fur, black with raven feathers. Ice wizard: blue, navy with wolf fur, pale robe with snow fur and a navy cloak. Knight: he has no video yet, so `dressKnight` paints mail, helmet, sword and shield over the archer's body; brown cloth, then ochre, then pale with a tall shield (Warden) or rust red with a long blade (Champion). If a hero video is replaced, check the first-frame positions in `POSES`.
 - **Warband:** each walking enemy has three looks (`src/art/warband.ts`), decided when the wave is generated, so everyone sees the same ones. Four looks mean something (section 7); the others are for the eye only. The panel before each wave shows who comes and explains a trait the first time. Same rules as the heroes: worn, dull, close-fitting. The warlord is cut from the orc's video at a larger size and dressed in `warlordFrame`.
+- **Fights:** mage and ice wizard cast with frames made from their own painting (`src/art/cast.ts` leans whole rows of pixels, nothing is stretched). Blows push enemies back a few pixels, for the eye only. Each kind falls in its own way (`src/render/fall.ts`); whoever dies frozen shatters. A boss's fall runs in slow motion, and the results wait for it.
 - **Lands:** each day has a season (summer, autumn, winter, spring) and a landmark (windmill, chapel, watchtower) and a place, dealt with the stage and dressed in `src/art/lands.ts`. `PLACE_LOOKS` says how each place differs from open meadow: tints, how open the woods are, ponds, fields, cottages, rocks, and which things from `src/art/relics.ts` stand about (arches, pillars, standing stones, tents, carts, wells, scarecrows). A season swaps the greenery ramps, roofs, flowers and falling leaves; winter also settles snow on anything facing the sky. Looks only, apart from how hilly a place is. Preview with `?season=winter&landmark=chapel`.
 - **Castle:** three builds from the same towers and walls (`stonework` in `src/art/scenery.ts`), never one picture stretched, so its pixels always match the rest.
 - **v0 (now):** pixel art drawn in code (`src/art/`) with a shared palette, light from the upper left and automatic outlines. `npm run sprites` exports every sprite as a PNG strip to `public/sprites/` with `sprites.json` frame data.

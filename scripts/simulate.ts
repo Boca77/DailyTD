@@ -28,7 +28,7 @@ const spend = () => {
   }
 };
 while (g.phase === 'build' || g.phase === 'wave') {
-  if (g.phase === 'build') { spend(); g.startWave(); }
+  if (g.phase === 'build') { if (g.offer) g.choose(g.offer[0].id); spend(); g.startWave(); }
   g.update(50);
   if (g.phase === 'wave' && Math.random() < 0.01) spend();
 }

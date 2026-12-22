@@ -102,7 +102,7 @@ const PLAIN_HIT = { dmg: 0, magic: true, splash: 0, slow: 0, slowMs: 0, pierce: 
 
 export type Result = { won: boolean; score: number; wave: number; hp: number; kills: number; heroic: boolean; breakdown: [string, number][];
   /** how it was done, for badges */
-  feats: { flawless: boolean; oil: number; heroes: number; kinds: number; gold: number; power: PowerId | null } };
+  feats: { flawless: boolean; oil: number; heroes: number; kinds: number; gold: number; /** times the power was used */ power: number } };
 
 export type Snapshot = {
   phase: Phase; gold: number; hp: number; score: number; wave: number; waveCount: number;
@@ -796,7 +796,7 @@ export class Game {
     }
     this.phase = won ? 'won' : 'lost';
     this.result = { won, score: this.score, heroic: this.heroic, wave: Math.min(this.wave + (won ? 0 : 1), this.waveCount), hp: this.hp, kills: this.kills, breakdown,
-      feats: { flawless: !this.lostHearts, oil: this.oilUsed, heroes: this.mostHeroes, kinds: this.kinds.size, gold: this.gold, power: this.power } };
+      feats: { flawless: !this.lostHearts, oil: this.oilUsed, heroes: this.mostHeroes, kinds: this.kinds.size, gold: this.gold, power: this.moves.filter((m) => m[1] === 'power').length } };
     this.shots = [];
     this.fires = [];
     this.rains = [];

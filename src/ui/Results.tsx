@@ -1,7 +1,11 @@
 import { useState } from 'react';
 import type { Result } from '../game/game';
 import type { Daily } from '../game/daily';
-import type { DayRecord } from '../game/storage';
+import { streakNow, type DayRecord } from '../game/storage';
+import type { Badge } from '../game/badges';
+import { BadgeMark } from './BadgeMark';
+import { tomorrow } from './Chronicle';
+import { FriendsToday } from './Friends';
 import { HEROIC, KEEP_HP, TRIES_PER_DAY, WAVE_COUNT } from '../game/config';
 
 type Props = {
@@ -10,7 +14,11 @@ type Props = {
   /** Free practice round that is not saved (temporary). */
   onReplay: () => void;
   practice: boolean;
-  shuffled: boolean; onShuffle: () => void; onToday: () => void;
+  /** badges won with this siege */
+  earned: Badge[];
+  onOpen: (sheet: 'chronicle' | 'friends') => void;
+  /** what was played instead of the day's siege */
+  away: 'shuffled' | 'past' | null; onShuffle: () => void; onToday: () => void;
 };
 
 function shareText(daily: Daily, record: DayRecord): string {
@@ -28,12 +36,13 @@ function shareText(daily: Daily, record: DayRecord): string {
     `Best: ${best.score.toLocaleString()} (try ${bestTry}/${TRIES_PER_DAY})`,
     row,
     best.won ? `❤️ ${best.hp}${best.hp <= KEEP_HP ? `/${KEEP_HP}` : ''}` : `Fell on wave ${best.wave}`,
+    `${window.location.origin}${window.location.pathname}`,
   ].join('\n');
 }
 
-export function Results({ result, record, daily, triesLeft, onRetry, onReplay, practice, shuffled, onShuffle, onToday }: Props) {
+export function Results({ result, record, daily, triesLeft, onRetry, onReplay, practice, earned, onOpen, away, onShuffle, onToday }: Props) {
   const [copied, setCopied] = useState(false);
-  const heroicOpen = !shuffled && record.attempts.some((a) => a.won);
+  const streak = streakNow(daily.key), heroicOpen = !away && record.attempts.some((a) => a.won);
   const isBest = !practice && result.score >= record.best;
   const share = async () => {
     const text = shareText(daily, record);
@@ -60,9 +69,17 @@ export function Results({ result, record, daily, triesLeft, onRetry, onReplay, p
         <div className="scroll-best">
           {practice ? 'Practice round · not counted' : isBest ? '★ New best today' : `Best today: ${record.best.toLocaleString()}`}
         </div>
+        {!practice && <>
+          {earned.length > 0 && <div className="earned">
+            {earned.slice(0, 3).map((b) => <div key={b.id}><BadgeMark id={b.id} won size={40} /><span><b>{b.name}</b>{b.text}</span></div>)}
+            {earned.length > 3 && <button className="text-button" onClick={() => onOpen('chronicle')}>and {earned.length - 3} more new badges</button>}
+          </div>}
+          <div className="results-streak">{streak > 1 ? `${streak} days in a row` : 'Come back tomorrow to start a streak'}<span>Tomorrow: {tomorrow(daily)}</span></div>
+          <FriendsToday key={result.score} today={daily.key} onOpen={() => onOpen('friends')} />
+        </>}
         <div className="scroll-actions">
-          {shuffled ? <>
-            <button className="action" onClick={onShuffle}>Shuffle stage</button>
+          {away ? <>
+            {away === 'shuffled' && <button className="action" onClick={onShuffle}>Shuffle stage</button>}
             <button className="action ghost" onClick={onToday}>Today's siege</button>
           </> : triesLeft > 0 ? (
             <>
@@ -80,7 +97,7 @@ export function Results({ result, record, daily, triesLeft, onRetry, onReplay, p
           <button className="action ghost" onClick={onReplay} title="Play again for practice. Does not use a try or change your best.">
             ↻ Replay
           </button>
-          {!shuffled && record.attempts.length > 0 && (
+          {!away && record.attempts.length > 0 && (
             <button className="action ghost" onClick={share}>{copied ? 'Copied!' : 'Share'}</button>
           )}
         </div>

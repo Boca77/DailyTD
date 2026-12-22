@@ -32,8 +32,12 @@ export function msUntilMidnight(now = new Date()): number {
   return next.getTime() - now.getTime();
 }
 
-export type Daily = { key: string; seed: number; siege: number };
-export function today(): Daily {
-  const key = localDateKey();
-  return { key, seed: seedFromKey(key), siege: siegeNumber(key) };
+/** The date `n` days after another. */
+export function dayAfter(key: string, n = 1): string {
+  const [y, m, d] = key.split('-').map(Number);
+  return localDateKey(new Date(y, m - 1, d + n));
 }
+
+export type Daily = { key: string; seed: number; siege: number };
+export const dailyOf = (key: string): Daily => ({ key, seed: seedFromKey(key), siege: siegeNumber(key) });
+export const today = (): Daily => dailyOf(localDateKey());

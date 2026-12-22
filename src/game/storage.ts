@@ -1,12 +1,15 @@
-// Everything is saved in the browser; there is no server.
+// Saved in the browser. Only a player who joins a group of friends sends scores anywhere (src/friends).
 import { TRIES_PER_DAY } from './config';
+import { dayAfter } from './daily';
+
+const dayBefore = (key: string) => dayAfter(key, -1);
 
 export type Attempt = { score: number; won: boolean; wave: number; hp: number; heroic?: boolean };
 export type DayRecord = { triesUsed: number; best: number; attempts: Attempt[] };
 export type Stats = { played: number; wins: number; streak: number; maxStreak: number; lastDay: string | null };
 
-const dayKey = (key: string) => `dailykeep:v1:day:${key}`;
-const STATS = 'dailykeep:v1:stats';
+const dayKey = (key: string) => DAY + key;
+const DAY = 'dailykeep:v1:day:', STATS = 'dailykeep:v1:stats', BADGES = 'dailykeep:v1:badges';
 
 function read<T>(k: string, fallback: T): T {
   try {
@@ -40,10 +43,7 @@ export function finishAttempt(key: string, a: Attempt): DayRecord {
 
   const s = read<Stats>(STATS, { played: 0, wins: 0, streak: 0, maxStreak: 0, lastDay: null });
   if (s.lastDay !== key) {
-    const y = new Date(key + 'T00:00:00');
-    y.setDate(y.getDate() - 1);
-    const yKey = `${y.getFullYear()}-${String(y.getMonth() + 1).padStart(2, '0')}-${String(y.getDate()).padStart(2, '0')}`;
-    s.streak = s.lastDay === yKey ? s.streak + 1 : 1;
+    s.streak = s.lastDay === dayBefore(key) ? s.streak + 1 : 1;
     s.maxStreak = Math.max(s.maxStreak, s.streak);
     s.played++;
     s.lastDay = key;
@@ -56,3 +56,20 @@ export function finishAttempt(key: string, a: Attempt): DayRecord {
 export function loadStats(): Stats {
   return read<Stats>(STATS, { played: 0, wins: 0, streak: 0, maxStreak: 0, lastDay: null });
 }
+
+/** Days in a row up to now: 0 once a whole day was missed. */
+export function streakNow(today: string): number {
+  const s = loadStats();
+  return s.lastDay === today || s.lastDay === dayBefore(today) ? s.streak : 0;
+}
+
+/** Every day with a finished siege, oldest first. */
+export function playedDays(): [string, DayRecord][] {
+  const keys: string[] = [];
+  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k?.startsWith(DAY)) keys.push(k.slice(DAY.length)); } } catch { /* storage disabled */ }
+  return keys.sort().map((k): [string, DayRecord] => [k, loadDay(k)]).filter(([, d]) => d.attempts.length > 0);
+}
+
+/** Badge -> the day it was won. */
+export const loadBadges = (): Record<string, string> => read<Record<string, string>>(BADGES, {});
+export const saveBadges = (b: Record<string, string>): void => write(BADGES, b);

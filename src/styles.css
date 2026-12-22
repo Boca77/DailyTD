@@ -392,6 +392,74 @@ button { font-family: inherit; }
 .scroll-actions { display: flex; flex-direction: column; gap: 10px; align-items: center; }
 .scroll-actions .bar-note { color: var(--text); }
 
+/* ---------------------------------------------------------------- parchment pages: chronicle, friends */
+
+.scroll { max-height: calc(100dvh - 24px); overflow-y: auto; overscroll-behavior: contain; }
+.sheet-backdrop { z-index: 12; }
+.sheet { position: relative; width: min(350px, 94vw); padding: 16px 16px 18px; }
+.sheet-close { position: absolute; top: 5px; right: 5px; width: 44px; height: 44px; font-size: 15px; color: #302723; background: none; border: 0; cursor: pointer; }
+.sheet .scroll-title { margin: 4px 0 14px; }
+.sheet-text { font-size: 10px; line-height: 1.55; margin: 0 0 14px; }
+.sheet-head { font-size: 12px; margin: 16px 0 10px; padding-top: 12px; border-top: 1px dashed var(--parch-dark); color: #942d24; }
+.action.small { font-size: 12px; letter-spacing: 0.1em; padding: 12px 18px; }
+.action:disabled { opacity: 0.45; cursor: default; }
+.action:focus-visible { outline: 2px solid #ffe070; outline-offset: 4px; }
+.text-button { min-height: 40px; padding: 0 8px; font-size: 10px; color: #7e4a24; text-decoration: underline; text-underline-offset: 3px; background: none; border: 0; cursor: pointer; }
+.sheet-close:focus-visible, .text-button:focus-visible, .tabs button:focus-visible, .cal button:focus-visible, .cal-head button:focus-visible { outline: 2px solid #942d24; outline-offset: -2px; }
+
+.cal-head { display: flex; justify-content: space-between; align-items: center; margin: 12px 0 2px; font-size: 12px; }
+.cal-head button { width: 44px; height: 40px; color: #7e4a24; background: none; border: 0; cursor: pointer; }
+.cal-head button:disabled { opacity: 0.25; cursor: default; }
+.cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+.cal-week { font-size: 9px; opacity: 0.6; }
+.cal-day { height: 38px; padding: 0; font-size: 11px; color: #302723; background: rgba(126, 74, 36, 0.12); border: 2px solid transparent; border-radius: 2px; cursor: pointer; }
+.cal-day:disabled { background: none; opacity: 0.35; cursor: default; }
+.cal-day.won, .cal-key .won { background: #7f8c4a; color: #fff6dc; }
+.cal-day.heroic, .cal-key .heroic { background: #54595e; color: #fff6dc; }
+.cal-day.fell, .cal-key .fell { background: #b0674c; color: #fff6dc; }
+.cal-day.today { border-color: var(--accent); }
+.cal-day.picked { border-color: #302723; }
+.cal-key { margin-top: 7px; font-size: 9px; }
+.cal-key i { display: inline-block; width: 9px; height: 9px; margin: 0 3px 0 9px; vertical-align: -1px; }
+.cal-day-info { display: flex; flex-direction: column; align-items: center; gap: 5px; min-height: 92px; margin-top: 12px; font-size: 10px; }
+.cal-day-info b { font-weight: 400; font-size: 12px; color: #942d24; }
+.cal-day-info .action { margin-top: 5px; }
+
+.badges { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px 6px; }
+.badge { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 8px; line-height: 1.35; color: rgba(48, 39, 35, 0.75); }
+.badge b { font-weight: 400; font-size: 9px; line-height: 1.2; }
+.badge.won { color: #302723; }
+.badge.won b { color: #942d24; }
+.earned { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 0 0 10px; padding: 8px; background: rgba(148, 45, 36, 0.1); border: 1px dashed var(--parch-dark); }
+.earned > div { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; font-size: 9px; line-height: 1.35; }
+.earned svg { flex: none; }
+.earned b { display: block; font-weight: 400; font-size: 12px; color: #942d24; }
+.results-streak { font-size: 11px; margin-bottom: 6px; color: #7e4a24; }
+.results-streak span { display: block; margin-top: 3px; font-size: 9px; color: #302723; }
+.results-friends { margin: 4px 0 6px; }
+
+.tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+.tabs button { flex: 1; min-height: 42px; font-size: 11px; color: #302723; background: rgba(126, 74, 36, 0.12); border: 2px solid transparent; border-radius: 3px; cursor: pointer; }
+.tabs button[aria-pressed='true'] { border-color: #7e4a24; background: #f1dfbb; }
+.board { list-style: none; margin: 0; padding: 0; font-size: 11px; }
+.board li { display: grid; grid-template-columns: 22px 1fr auto 62px; gap: 6px; align-items: baseline; padding: 7px 6px; text-align: left; border-bottom: 1px dashed var(--parch-dark); }
+.board li.me { background: rgba(200, 144, 58, 0.25); }
+.board li.waiting { opacity: 0.6; }
+.board li:only-child.waiting { display: block; text-align: center; }
+.board-name { overflow-wrap: anywhere; }
+.board-name i { font-style: normal; font-size: 10px; color: #a06a1c; }
+.board-how { font-size: 9px; opacity: 0.8; }
+.board-score { text-align: right; color: #7e4a24; }
+.board-note { min-height: 14px; margin: 8px 0; font-size: 9px; line-height: 1.4; }
+.group-code { margin: 10px 0 12px; font-size: 10px; }
+.group-code b { font-weight: 400; font-size: 16px; letter-spacing: 0.15em; color: #942d24; user-select: text; }
+.form { display: flex; flex-direction: column; align-items: stretch; gap: 11px; }
+.form label { display: flex; flex-direction: column; gap: 4px; font-size: 10px; text-align: left; }
+/* below 16px, phones zoom in on a field */
+.form input { width: 100%; padding: 10px; font: inherit; font-size: 16px; color: #302723; background: #f6e8c8; border: 2px solid #7e4a24; border-radius: 2px; user-select: text; }
+.form input:focus-visible { outline: 2px solid #942d24; }
+.form-or { font-size: 10px; }
+
 /* ---------------------------------------------------------------- reward cards */
 
 .reward {
@@ -435,6 +503,16 @@ button { font-family: inherit; }
 .menu-high { font-size: 9px; line-height: 1.4; padding: 0 4px 3px; color: var(--gold); }
 .action.heroic { background: linear-gradient(#54595e, #2f3337); }
 .scroll-heroic { font-size: 9px; margin: -4px 0 2px; }
+
+/* five controls side by side on a narrow phone at night */
+@media (max-width: 460px) {
+  .bar-row:has(.power) { gap: 6px; }
+  .bar-row:has(.power) .bar-status { min-width: 74px; padding: 6px 8px; font-size: 11px; white-space: nowrap; }
+  .bar-row:has(.power) .panel-label { letter-spacing: 0.08em; }
+  .bar-row:has(.power) .oil { min-width: 66px; gap: 4px; padding: 0 7px 0 4px; font-size: 11px; }
+  .bar-row:has(.power) .speed { padding: 0 9px; }
+  .bar-row:has(.power) .torch { padding: 0 6px; }
+}
 
 /* On tall screens the castle is at the top, and building spots reach down to the bar. */
 @media (max-aspect-ratio: 1/1) {
@@ -494,6 +572,12 @@ button { font-family: inherit; }
   .notice-stats { font-size: 10px; }
   .notice-stats span { font-size: 22px; }
   .scroll { width: 400px; padding: 26px 26px 20px; }
+  .sheet { width: 460px; padding: 22px 26px 24px; }
+  .sheet-text, .cal-day-info { font-size: 12px; }
+  .badge { font-size: 9px; }
+  .badge b { font-size: 11px; }
+  .board { font-size: 13px; }
+  .board li { grid-template-columns: 26px 1fr auto 74px; }
   .scroll-title { font-size: 26px; }
   .scroll-sub, .scroll-best { font-size: 12px; }
   .scroll-table { font-size: 13px; }
