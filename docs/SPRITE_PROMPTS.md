@@ -23,7 +23,7 @@ Frame sizes, so characters match the world's scale:
 
 | Character | Frame | Body height |
 |---|---|---|
-| Archer, Mage, Ice Wizard | 64 × 64 | ~46 px |
+| Archer, Mage, Ice Wizard, Knight | 64 × 64 | ~46 px |
 | Goblin | 48 × 48 | ~30 px |
 | Orc | 64 × 64 | ~44 px |
 | Cyclops | 96 × 96 | ~78 px |
@@ -45,6 +45,7 @@ Optional palette anchors, so characters sit well with the environment:
 | Archer | idle (4), attack: draw + release (4) |
 | Mage | idle (4), cast (4) |
 | Ice Wizard | idle (4), cast (4) |
+| Knight | idle (6), walk (8), attack (6) |
 | Goblin | walk (6), death (4) |
 | Orc | walk (6), death (4) |
 | Cyclops | walk (6), death (4) |
@@ -70,6 +71,19 @@ Start with **idle** or **walk** for each character. That single animation is eno
 > [style block] Old frost wizard, long white beard, tall pointed deep-blue hat with a silver snowflake, flowing blue robes with icy white trim, frost on the hem, wooden staff topped with a glowing pale-cyan ice crystal, a thin layer of frost on the ground at his feet
 
 - *cast:* raises the staff, the crystal flares with a ring of ice shards and snowflakes
+
+**Knight** (the only hero without a painting; the game dresses up the archer's body for now)
+
+Made the way the archer was: one still picture first, then three short videos that all start from that same still.
+
+*Still picture*
+> 16-bit pixel art game character, detailed SNES-era fantasy JRPG style, painterly pixel shading, full body, realistic lean proportions (not chibi), standing in 3/4 view facing right, light from the upper left, dark outline. A weathered human knight: worn steel plate over chainmail, dented open-faced helmet with chainmail around the neck, short faded ochre surcoat over the armor, narrow ragged ochre cape behind him, brown leather belt with pouch and scabbard, steel greaves over leather boots. In his right hand a plain steel longsword held low and away from the body, on his left arm a battered wooden heater shield with an iron rim. Calm, tired, alert. Muted, dirty, believable colors, nothing shiny or golden. Plain flat solid magenta background (#FF00FF), no ground, no shadow, no text, whole body, sword and shield inside the picture with empty space around them
+
+*Videos from that still: 3 seconds, 1280 x 720, camera locked, magenta background unchanged*
+
+- `knight_idle.mp4`: He stands in place and breathes calmly, shoulders rise and fall, the cape moves gently, the sword tip dips a little. Feet do not move. Seamless loop.
+- `knight_walk.mp4`: He walks in place to the right with a steady heavy march, full steps, knees bending, shield held in front, cape swinging behind. He stays in the center of the picture. Seamless loop.
+- `knight_attack.mp4`: He raises the sword over his shoulder, steps forward and swings it down hard to the right in one fast cut, then returns to the starting pose. No sparks, no glow, no motion trail.
 
 ### Enemies
 
