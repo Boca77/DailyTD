@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { KingdomScene, type Mood } from './render/kingdomScene';
 import { SEASONS, landOf } from './art/lands';
 import { Game } from './game/game';
-import { FEATURES, PLACES, SEATS, SHAPES, dailyStage, findTwist, randomStage, withParts, type Stage } from './game/stage';
-import { today, type Daily } from './game/daily';
+import { FEATURES, PLACES, SEATS, SHAPES, findTwist, randomStage, stageOf, withParts, type Stage } from './game/stage';
+import { today, weekOf, type Daily } from './game/daily';
 import { award, type Badge } from './game/badges';
 import { invitedTo, keepRun } from './friends/friends';
 import { TRIES_PER_DAY } from './game/config';
@@ -19,6 +19,7 @@ import { Reward } from './ui/Reward';
 import { Chronicle } from './ui/Chronicle';
 import { Friends } from './ui/Friends';
 import { Results } from './ui/Results';
+import { FirstSiege, guided, isNew } from './ui/FirstSiege';
 
 /** Mood from ?time=day|dusk|night, otherwise from the local clock. */
 function currentMood(): Mood {
@@ -53,16 +54,20 @@ export function App() {
   const [shuffled, setShuffled] = useState<number | null>(askedStage);
   /** A day gone by that is played again, or null. */
   const [past, setPast] = useState<Daily | null>(null);
-  /** Anything but the day's siege is free practice. */
+  /** The weekly challenge instead of the day's siege; it has its own tries and its own board. */
+  const [week, setWeek] = useState(false), challenge = useMemo(() => weekOf(daily.key), [daily]);
+  /** what is played for points */
+  const current = week ? challenge : daily;
+  /** Anything but the day's siege and the week's challenge is free practice. */
   const away = shuffled !== null || past !== null;
-  const stage = useMemo(() => preview(shuffled !== null ? randomStage(shuffled) : dailyStage((past ?? daily).siege, (past ?? daily).seed)), [daily, shuffled, past]);
+  const stage = useMemo(() => preview(shuffled !== null ? randomStage(shuffled) : stageOf(past ?? current)), [current, shuffled, past]);
   const [sheet, setSheet] = useState<'chronicle' | 'friends' | null>(() => (invitedTo() ? 'friends' : null));
   const closeSheet = useCallback(() => setSheet(null), []);
   /** badges won in the siege that just ended */
   const [earned, setEarned] = useState<Badge[]>([]);
   const game = useMemo(() => new Game(stage), [stage]);
   const snap = useSyncExternalStore(game.subscribe, game.getSnapshot);
-  const [record, setRecord] = useState<DayRecord>(() => loadDay(daily.key));
+  const [record, setRecord] = useState<DayRecord>(() => loadDay(current.key));
   const mood = useMemo(currentMood, []);
   const land = useMemo(() => landOf(stage.season, stage.landmark, stage.place), [stage]);
   const [weather, setWeather] = useState<Weather>(() => knownWeather() ?? 'clear');
@@ -94,6 +99,7 @@ export function App() {
     scene.onSound = (name, pan) => sound.play(name, pan);
     scene.torch = torchRef.current; // a rebuilt scene keeps the torch as the button shows it
     sceneRef.current = scene;
+    if (import.meta.env.DEV) (window as unknown as { __scene: KingdomScene }).__scene = scene;
     scene.onLayout = () => setLayouts((n) => n + 1);
     scene.start();
     const canvas = canvasRef.current!;
@@ -129,24 +135,31 @@ export function App() {
     game.onFinish = (r) => {
       setEarned([]);
       if (practice) return;
-      const rec = finishAttempt(daily.key, { score: r.score, won: r.won, wave: r.wave, hp: r.hp, heroic: r.heroic });
+      const rec = finishAttempt(current.key, { score: r.score, won: r.won, wave: r.wave, hp: r.hp, heroic: r.heroic });
       setRecord(rec);
-      setEarned(award(daily.key, r, rec));
-      keepRun(daily.key, r, game.moves);
+      setEarned(award(current.key, r, rec));
+      keepRun(current.key, r, game.moves);
     };
-  }, [game, daily.key, practice]);
+  }, [game, current.key, practice]);
 
   const startAttempt = useCallback((heroic = false) => {
     if (away) { game.startAttempt(heroic); return; }
-    if (loadDay(daily.key).triesUsed >= TRIES_PER_DAY) return;
+    if (loadDay(current.key).triesUsed >= TRIES_PER_DAY) return;
     setPractice(false);
-    const heroicOpen = loadDay(daily.key).attempts.some((a) => a.won);
-    setRecord(beginAttempt(daily.key));
+    const heroicOpen = !week && loadDay(current.key).attempts.some((a) => a.won);
+    setGuiding(!week && isNew());
+    setRecord(beginAttempt(current.key));
     game.startAttempt(heroic && heroicOpen);
-  }, [game, daily.key, away]);
+  }, [game, current.key, away, week]);
 
+  /** a new player's first wave is explained step by step */
+  const [guiding, setGuiding] = useState(false);
+  const endGuide = useCallback(() => { guided(); setGuiding(false); }, []);
+
+  const goTo = useCallback((toWeek: boolean) => { setPractice(false); setShuffled(null); setPast(null); setWeek(toWeek); setRecord(loadDay((toWeek ? challenge : daily).key)); }, [challenge, daily]);
+  const toWeek = useCallback(() => goTo(true), [goTo]);
   const shuffle = useCallback(() => { setPractice(false); setPast(null); setShuffled(1 + Math.floor(Math.random() * (STAGES - 1))); }, []);
-  const toDaily = useCallback(() => { setPractice(false); setShuffled(null); setPast(null); }, []);
+  const toDaily = useCallback(() => goTo(false), [goTo]);
   const toPast = useCallback((day: Daily) => { setPractice(false); setShuffled(null); setPast(day); setSheet(null); }, []);
 
   const replay = useCallback(() => {
@@ -154,8 +167,8 @@ export function App() {
     game.startAttempt(game.heroic); // the same siege again
   }, [game]);
 
-  /** the siege has begun, but the power for it is not chosen yet */
-  const picking = snap.phase === 'build' && snap.wave === 0 && !snap.power;
+  /** the siege has begun, but the power for it is not chosen yet; new players choose it after their first wave */
+  const picking = snap.phase === 'build' && snap.wave <= 1 && !snap.power && !guiding && !snap.offer;
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (!sceneRef.current || !game.canAct() || game.offer || picking) return;
@@ -164,7 +177,10 @@ export function App() {
       if (!p || !(game.aiming === 'oil' ? game.pourOil(p.x, p.y) : game.usePower(p.x, p.y))) game.setAiming(null);
       return;
     }
+    const foe = snap.phase === 'wave' ? sceneRef.current.pickEnemy(e.clientX, e.clientY) : null;
     const spot = sceneRef.current.pick(e.clientX, e.clientY);
+    // a tap close to an enemy marks it; a hero or a spot wins only if the tap was clearly meant for it
+    if (foe && (spot === null || foe.off < 7)) { game.select(null); game.mark(foe.id); return; }
     game.select(spot === game.selectedSpot ? null : spot);
   };
 
@@ -179,18 +195,20 @@ export function App() {
     >
       <canvas ref={canvasRef} className="world-canvas" />
       <div className="crt" aria-hidden />
-      <Hud sound={{ on: soundOn, toggle: () => { sound.setOn(!soundOn); setSoundOn(!soundOn); } }} snap={snap} triesLeft={bannersUp} siege={(past ?? daily).siege} stage={stage} practice={practice} onShuffle={shuffle} onOpen={setSheet} />
-      {snap.phase === 'ready' && <Notice weather={weather} stage={stage} shuffled={shuffled} past={past} onShuffle={shuffle} onToday={toDaily} daily={past ?? daily} record={record} triesLeft={triesLeft} />}
+      <Hud sound={{ on: soundOn, toggle: () => { sound.setOn(!soundOn); setSoundOn(!soundOn); } }} snap={snap} triesLeft={bannersUp} siege={(past ?? current).siege} stage={stage} practice={practice} week={week && !away} onShuffle={shuffle} onOpen={setSheet} />
+      {snap.phase === 'ready' && <Notice weather={weather} stage={stage} shuffled={shuffled} past={past} week={week && !away} challenge={challenge} onWeek={toWeek} onShuffle={shuffle} onToday={toDaily} daily={past ?? current} record={record} triesLeft={triesLeft} />}
       {anchor && snap.selectedSpot !== null && <BuildMenu game={game} spot={snap.selectedSpot} gold={snap.gold} anchor={anchor} />}
       {(snap.phase === 'won' || snap.phase === 'lost') && snap.result && (
-        <Results result={snap.result} record={record} daily={daily} triesLeft={triesLeft} onRetry={startAttempt} onReplay={replay} practice={practice} earned={earned} onOpen={setSheet} away={shuffled !== null ? 'shuffled' : past ? 'past' : null} onShuffle={shuffle} onToday={toDaily} />
+        <Results result={snap.result} record={record} stage={stage} daily={current} triesLeft={triesLeft} onRetry={startAttempt} onReplay={replay} practice={practice} earned={earned} onOpen={setSheet} away={shuffled !== null ? 'shuffled' : past ? 'past' : null} onShuffle={shuffle} onToday={toDaily} />
       )}
+      {guiding && playing && <FirstSiege game={game} snap={snap} scene={sceneRef.current} onDone={endGuide} />}
       {picking && <PowerPick game={game} />}
       {snap.offer && <Reward game={game} snap={snap} />}
       {sheet === 'chronicle' && <Chronicle today={daily} onPlay={toPast} onClose={closeSheet} />}
       {sheet === 'friends' && <Friends today={daily} onClose={closeSheet} />}
       <BottomBar
-        heroicOpen={!away && record.attempts.some((a) => a.won)}
+        week={week && !away} guiding={guiding && playing}
+        heroicOpen={!away && !week && record.attempts.some((a) => a.won)}
         game={game} snap={snap} triesLeft={triesLeft} onStart={startAttempt} onReplay={replay}
         torch={mood === 'night' ? { on: torch, toggle: () => setTorch((v) => !v) } : null}
       />

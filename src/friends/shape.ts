@@ -4,4 +4,5 @@ export const NAME_MAX = 16;
 export const CODE_SIGNS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const CODE = new RegExp(`^[${CODE_SIGNS}]{6}$`);
 export type Entry = { name: string; score: number; wave: number; won: boolean; hp: number; heroic: boolean };
+/** `days`: dates, and the weekly challenges under their weekKey. */
 export type BoardView = { days: Record<string, Record<string, Entry>>; members: { id: string; name: string }[] };

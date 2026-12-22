@@ -10,7 +10,7 @@ import { arrow, iceShard } from '../art/projectiles';
 import { MILL_HUB, SAIL_C, SAIL_FRAMES, sails } from '../art/props';
 import { CASTLE, castle, prepareCastle } from '../art/scenery';
 import { CAST as SPELL } from '../art/cast';
-import { AURA, DEFENDERS, KNIGHT, PACK } from '../game/config';
+import { AURA, BURST_RADIUS, DEFENDERS, HEAL, PACK } from '../game/config';
 import { RAIN } from '../game/powers';
 import { ATTACK_MS, FALL_MS, FLY_Z, type Defender, type Effect, type Enemy, type Game, type Shot } from '../game/game';
 import { CASTLES, type CastleSize } from '../game/stage';
@@ -189,6 +189,22 @@ export class KingdomScene {
     }
     return best;
   }
+
+  /** The enemy under this client (CSS) point, and how far off the tap was; null if there is none near. */
+  pickEnemy(clientX: number, clientY: number): { id: number; off: number } | null {
+    const x = clientX / this.cam.scale, y = clientY / this.cam.scale;
+    let best: { id: number; off: number } | null = null;
+    for (const e of this.game.enemies) {
+      const p = e.flying ? this.flat(e) : this.at(this.place(e)), tall = this.art.anims.get(enemySprite(e.type, e.look))!.anchorY;
+      const mid = p.y - (e.flying ? FLY_Z : tall * 0.5), off = Math.hypot(x - p.x, (y - mid) * (e.flying ? 1 : 22 / Math.max(22, tall * 0.6))) - (e.flying ? 26 : e.type === 'cyclops' || e.type === 'warlord' ? 10 : 0);
+      if (off < 20 && (!best || off < best.off)) best = { id: e.id, off };
+    }
+    return best;
+  }
+  /** Where a point of the map is on screen in CSS px. */
+  toClient(p: Pt): Pt { const v = this.at(p), k = this.cam.scale; return { x: v.x * k, y: v.y * k }; }
+  /** Where an enemy is on screen in CSS px. */
+  enemyToClient(e: Enemy): Pt { return this.toClient(this.place(e)); }
 
   /** Track the pointer (client CSS px) for the torch light; null when it leaves the page. */
   setCursor(clientX: number | null, clientY = 0): void {
@@ -562,6 +578,10 @@ export class KingdomScene {
       else { // splinters fly on in the direction of the arrow
         for (let i = 0; i < 5 + strong * 3; i++) fx.add(p.x, y, way * (20 + Math.random() * 60), -20 - Math.random() * 40, 260 + Math.random() * 140, ['#ffffff', '#ffe8b0', '#b08a58', '#6a4c30'], { g: 260 });
         if ((e.force ?? 0) > 2) fx.wave(p.x, y, 7, 150, ['#fff6da', '#d8b47c'], 1);
+        if ((e.force ?? 0) > 4) { // a sharpshooter's third arrow goes right through
+          for (let i = 0; i < 16; i++) fx.add(p.x, y, way * (90 + Math.random() * 130), (Math.random() - 0.5) * 34, 260 + Math.random() * 120, ['#ffffff', '#ffe8b0', '#c8803a'], { lit: true, size: 2 });
+          fx.wave(p.x, y, 15, 220, ['#ffffff', '#f0c878', '#a86a34'], 1);
+        }
       }
     } else if (e.kind === 'death') {
       const boss = e.enemy === 'dragon' || e.enemy === 'warlord';
@@ -580,6 +600,18 @@ export class KingdomScene {
       fx.slash(p.x - way * 7, y, 11 + strong * 3, way, 170, ['#ffffff', '#f0e6cc', '#b8a888']);
       fx.burst(p.x, y, 6 + strong * 3, 56, 260, ['#ffffff', '#ffe0a0', '#c8803a'], { g: 160, lit: true });
       if (strong > 1) fx.shake(1, 80);
+    } else if (e.kind === 'heal') { // breath of green over everyone near
+      fx.wave(p.x, p.y, HEAL.radius, 620, ['#dcecb4', '#9cbc68', '#5f7d3c'], 0.6);
+      for (const q of this.game.enemies) if (!q.flying && Math.hypot(q.x - e.x, q.y - e.y) < HEAL.radius) { const w = this.at(this.place(q)); fx.burst(w.x, w.y - 10, 5, 16, 700, ['#e4f0c0', '#a6c86a', '#5f7d3c'], { lit: true, size: 2, up: 22 }); }
+    } else if (e.kind === 'steal') {
+      fx.label(p.x, p.y - CASTLE.climb - 34, `-${e.value ?? 0}`, '#e8764e');
+      fx.burst(p.x, p.y - CASTLE.climb - 12, 12, 46, 560, ['#fff8c0', '#ffe070', '#c07c2c'], { g: 170, up: 40, lit: true, size: 2 });
+    } else if (e.kind === 'doom') {
+      fx.wave(p.x, p.y, BURST_RADIUS, 340, ['#f0dcfa', '#a86ccc', '#4c2a68'], 0.6);
+      fx.burst(p.x, p.y - 12, 24, 72, 560, ['#f0dcfa', '#b487cf', '#7d4aa0', '#2c1a3c'], { lit: true, size: 3, up: 16 });
+    } else if (e.kind === 'slain') {
+      fx.slash(p.x - way * 9, y - 3, 20, way, 240, ['#ffffff', '#f4e4c0', '#c8603c']);
+      fx.shake(1.4, 120);
     } else if (e.kind === 'fall') {
       fx.burst(p.x, p.y - 12, 16, 40, 620, ['#d0d4d6', '#8a8f94', '#b8a484'], { size: 3, fade: true, up: 10 });
     } else if (e.kind === 'guard') {
@@ -913,7 +945,7 @@ export class KingdomScene {
     c.globalAlpha = 1;
     // a gold chevron for each upgrade
     for (let k = 0; k < d.level; k++) {
-      const x = Math.round(p.x) - (d.level === 2 ? 6 : 2) + k * 8, y = p.y + 5;
+      const x = Math.round(p.x) - (d.level * 4 - 2) + k * 8, y = p.y + 5;
       c.fillStyle = '#3a2418'; c.fillRect(x - 1, y - 1, 7, 5);
       c.fillStyle = '#c8903a'; c.fillRect(x + 2, y, 1, 1); c.fillRect(x + 1, y + 1, 3, 1); c.fillRect(x, y + 2, 5, 1);
     }
@@ -944,6 +976,7 @@ export class KingdomScene {
       pixelEllipse(c, p.x + 11 * k, y + 2, 15 * k, 3.5 * k, CAST);
       if (g.time < e.slowUntil) pixelEllipse(c, p.x, y, 11, 4, 'rgba(156,228,248,0.6)');
       // the wolf orc's howl drives on everyone in this circle
+      if (e.trait === 'shaman') ring(c, p.x, y, HEAL.radius, HEAL.radius * 0.6, 'rgba(150,186,98,0.5)', t / 14000, 4);
       if (e.trait === 'pack') { const w = (t / 1500) % 1; ring(c, p.x, y, PACK.radius * w, PACK.radius * 0.6 * w, `rgba(222,190,140,${0.6 * (1 - w)})`, 0, 2); }
       else if (e.urged) for (const k of [0, 1]) { c.fillStyle = 'rgba(222,190,140,0.75)'; c.fillRect(Math.round(p.x + (left ? 11 : -14) + (left ? 1 : -1) * ((t / 45 + k * 4) % 7)), y - 5 - k * 6, 4, 1); }
     }
@@ -957,6 +990,7 @@ export class KingdomScene {
       t = Math.floor(t / 700) * 60;
     }
     drawAnim(c, a, t, p.x, y + 1, left, e.offset, glows, lights);
+    if (g.focus === e.id) this.drawMark(p.x, y - a.anchorY, t);
     if (frozen) this.drawIce(p.x, y, e.type === 'cyclops' ? 17 : e.type === 'orc' ? 12 : 9, a.anchorY);
     if (g.time < e.hitUntil) {
       c.globalCompositeOperation = 'lighter';
@@ -965,6 +999,16 @@ export class KingdomScene {
       c.globalCompositeOperation = 'source-over';
     }
     c.globalAlpha = 1;
+  }
+
+  /** A red wedge over the enemy everyone aims at. */
+  private drawMark(x: number, y: number, t: number): void {
+    const { c } = this, bob = Math.round(Math.sin(t / 130) * 2), cx = Math.round(x), top = Math.round(y) - 17 + bob;
+    for (const [tone, grow] of [['#24120f', 1], ['#d2492e', 0]] as const) {
+      c.fillStyle = tone;
+      for (let j = -grow; j < 9 + grow; j++) { const w = Math.max(0, Math.round((9 - j) * 0.62) + grow); c.fillRect(cx - w, top + j, w * 2 + 1, 1); }
+    }
+    c.fillStyle = '#f0a070'; c.fillRect(cx - 4, top + 1, 5, 1); c.fillRect(cx - 3, top + 2, 2, 1);
   }
 
   /** Block of ice around a frozen enemy. */
@@ -992,7 +1036,7 @@ export class KingdomScene {
   /** A knight's health while he fights, or how far he has recovered. */
   private drawKnightHealth(d: Defender): void {
     const g = this.game, full = g.stats(d).hp ?? 1, rest = this.resting(d);
-    const k = rest ? Math.max(0, 1 - (d.restUntil - g.time) / KNIGHT.restMs) : d.hp / full;
+    const k = rest ? Math.max(0, 1 - (d.restUntil - g.time) / g.restOf(d)) : d.hp / full;
     if (k >= 1 || g.phase !== 'wave') return;
     const p = this.at(this.standing(d)), c = this.c, x = Math.round(p.x) - 11, y = Math.round(p.y - this.art.anims.get(heroSprite('knight', 0))!.anchorY) - 1;
     c.fillStyle = '#14171b'; c.fillRect(x - 1, y - 1, 24, 5);
@@ -1157,7 +1201,7 @@ export class KingdomScene {
 }
 
 /** Most effects are heard under their own name. */
-const EFFECT_SOUND: Record<Effect['kind'], SoundName | null> = { rain: 'volley', frost: 'bell', muster: 'muster', leave: null, hit: 'hit', death: 'death', coin: 'coin', smash: 'smash', keep: 'keep', clang: 'clang', break: 'break', oil: 'oil', blow: 'blow', fall: 'fall', guard: 'guard' };
+const EFFECT_SOUND: Record<Effect['kind'], SoundName | null> = { heal: 'heal', steal: 'steal', doom: 'blast', slain: 'blow', rain: 'volley', frost: 'bell', muster: 'muster', leave: null, hit: 'hit', death: 'death', coin: 'coin', smash: 'smash', keep: 'keep', clang: 'clang', break: 'break', oil: 'oil', blow: 'blow', fall: 'fall', guard: 'guard' };
 
 /** Torch capture size (view px); the lit circle flickers inside it. */
 const TORCH_R = 66;

@@ -2,7 +2,8 @@
 // runs through, something special on it, the season, a landmark and an extra rule. All are
 // dealt from the siege number, so everyone meets the same stage on the same day.
 import { rng } from '../art/pixel';
-import { PLAIN, TWISTS, twistFor, type Season, type Twist } from './twists';
+import { isWeek, type Daily } from './daily';
+import { PLAIN, TWISTS, WEEKLY, twistFor, type Season, type Twist } from './twists';
 
 export type Shape =
   | 'winding' | 'switchbacks' | 'hairpins' | 'charge' | 'lake' | 'stairs' | 'zigzag' | 'flank' | 'horseshoe'
@@ -96,6 +97,14 @@ export function dailyStage(siege: number, seed: number): Stage {
   });
 }
 
+/** The stage of the n-th weekly challenge (from 1): any stage, with one of the strange rules. */
+export function weeklyStage(week: number, seed: number): Stage {
+  return withParts(randomStage(seed), { twist: deal(WEEKLY, week - 1, 0x3ee6) });
+}
+
+/** The stage of a day's siege or a week's challenge. */
+export const stageOf = (d: Daily): Stage => (isWeek(d.key) ? weeklyStage(d.siege, d.seed) : dailyStage(d.siege, d.seed));
+
 /** Any stage at all, from its number alone. */
 export function randomStage(seed: number): Stage {
   const r = rng(seed ^ 0x3d0f), pick = <T>(a: readonly T[]): T => a[Math.floor(r() * a.length)];
@@ -106,4 +115,4 @@ export function randomStage(seed: number): Stage {
 
 /** The same stage with parts of it swapped, for previews and measurements. */
 export const withParts = (s: Stage, p: Partial<Omit<Stage, 'name'>>): Stage => named({ ...s, ...p });
-export const findTwist = (id: string): Twist | undefined => [PLAIN, ...TWISTS].find((t) => t.id === id);
+export const findTwist = (id: string): Twist | undefined => [PLAIN, ...TWISTS, ...WEEKLY].find((t) => t.id === id);

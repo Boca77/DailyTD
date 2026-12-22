@@ -47,7 +47,7 @@ export function generateWaves(seed: number, twist: Twist = PLAIN): Wave[] {
       let trait: Trait | null = null, roll = r();
       for (const [k, s] of Object.entries(TRAITS)) {
         if (s.type !== type || w < s.from || s.cost > budget) continue;
-        const share = k === 'plate' && twist.plates ? twist.plates : s.share;
+        const share = (k === 'plate' ? twist.plates : k === 'thief' ? twist.thieves : undefined) ?? s.share;
         if (roll < share) { trait = k as Trait; break; }
         roll -= share;
       }
@@ -58,6 +58,7 @@ export function generateWaves(seed: number, twist: Twist = PLAIN): Wave[] {
     const hurry = Math.max(0.6, 1 - w * 0.035);
     const spawns: Spawn[] = list.map((s) => ({ ...s, delay: hurry * (s.type === 'goblin' ? 650 + r() * 400 : s.type === 'orc' ? 1000 + r() * 500 : 1900 + r() * 600) }));
     if (w === WARLORD_WAVE || w === WAVE_COUNT + 2) spawns.splice(Math.floor(spawns.length / 3), 0, { type: 'warlord', look: 0, trait: null, delay: 1500 });
+    if (twist.dragonsEvery && !finale && w % twist.dragonsEvery === 0) spawns.splice(Math.floor(spawns.length / 2), 0, { type: 'dragon', look: 0, trait: null, delay: 1500 });
     if (finale) for (let k = 0; k < (twist.dragons ?? 1); k++) spawns.splice(Math.floor((spawns.length * (k + 1)) / ((twist.dragons ?? 1) + 1)), 0, { type: 'dragon', look: 0, trait: null, delay: 2500 });
     if (spawns.length) spawns[0].delay = 400;
     waves.push({ spawns });

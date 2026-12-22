@@ -3,11 +3,11 @@
 // its word: the player's moves are played again here, and that result counts.
 import { createHash } from 'node:crypto';
 import { DEFENDERS } from '../game/config';
-import { seedFromKey, siegeNumber } from '../game/daily';
+import { dailyOf, isWeek, weekKey } from '../game/daily';
 import type { Move } from '../game/game';
 import { POWERS } from '../game/powers';
 import { replay } from '../game/replay';
-import { dailyStage } from '../game/stage';
+import { stageOf } from '../game/stage';
 import { CODE, NAME_MAX, type BoardView, type Entry } from '../friends/shape';
 
 type Group = { members: Record<string, { name: string; seen: string }>; days: Record<string, Record<string, Entry>> };
@@ -18,7 +18,7 @@ export type Store = {
 };
 
 export const KEEP_DAYS = 7;
-const MOST_MEMBERS = 40, IDLE_DAYS = 45, MOST_MOVES = 700, MOST_BYTES = 40000;
+const MOST_MEMBERS = 40, IDLE_DAYS = 45, MOST_MOVES = 1000, MOST_BYTES = 50000, KEEP_WEEKS = 14;
 
 class Refused extends Error { constructor(readonly status: number, message: string) { super(message); } }
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
@@ -42,6 +42,7 @@ function readMoves(v: unknown): Move[] {
       : act === 'place' ? num(a, 99) && a >= 0 && typeof b === 'string' && Object.hasOwn(DEFENDERS, b)
       : act === 'train' ? num(a, 99) && a >= 0 && (b === 0 || b === 1)
       : act === 'sell' ? num(a, 99) && a >= 0
+      : act === 'mark' ? num(a, 1e6) && a > 0 && m.length === 3
       : act === 'card' ? typeof a === 'string' && a.length < 40
       : act === 'pick' ? typeof a === 'string' && Object.hasOwn(POWERS, a)
       : act === 'oil' || act === 'power' ? num(a) && num(b) : false;
@@ -68,7 +69,7 @@ async function change(store: Store, code: string, edit: (g: Group | null) => Gro
 
 /** Forget old days and people who have not played for a long time. */
 function tidy(g: Group, today: string): Group {
-  for (const day of Object.keys(g.days)) if (day < daysBefore(today, KEEP_DAYS)) delete g.days[day];
+  for (const day of Object.keys(g.days)) if (isWeek(day) ? day < weekKey(daysBefore(today, KEEP_WEEKS)) : day < daysBefore(today, KEEP_DAYS)) delete g.days[day];
   for (const [id, m] of Object.entries(g.members)) if (m.seen < daysBefore(today, IDLE_DAYS)) delete g.members[id];
   return g;
 }
@@ -122,10 +123,11 @@ export async function board(req: Request, store: Store, now = Date.now()): Promi
     if (q.do === 'score') {
       const day = String(q.day ?? '');
       // somewhere on earth it is this day right now
-      if (![dayAt(now - 86400000), today, dayAt(now + 86400000)].includes(day)) throw new Refused(400, 'This siege is over');
+      const near = [dayAt(now - 86400000), today, dayAt(now + 86400000)];
+      if (![...near, ...near.map(weekKey)].includes(day)) throw new Refused(400, 'This siege is over');
       const moves = readMoves(q.moves), before = await store.get(code);
       if (!before) throw new Refused(404, 'There is no group with this code');
-      const r = replay(dailyStage(siegeNumber(day), seedFromKey(day)), moves, q.heroic === true);
+      const r = replay(stageOf(dailyOf(day)), moves, q.heroic === true && !isWeek(day));
       if (!r) throw new Refused(422, 'This siege could not be checked');
       const entry: Entry = { name, score: r.score, wave: r.wave, won: r.won, hp: r.hp, heroic: r.heroic };
       const g = await change(store, code, (g) => {

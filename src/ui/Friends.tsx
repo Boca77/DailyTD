@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { dayAfter, type Daily } from '../game/daily';
+import { dayAfter, isWeek, weekKey, type Daily } from '../game/daily';
 import { invitedTo, inviteLink, join, leave, look, membership, sendRun } from '../friends/friends';
 import { CODE, NAME_MAX, type BoardView, type Entry } from '../friends/shape';
 import { Sheet } from './Sheet';
@@ -8,7 +8,7 @@ const rank = (list: Record<string, Entry> | undefined) => Object.entries(list ??
 /** Days won over the last week, today left out because it is not over. */
 function crowns(v: BoardView, today: string): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const [day, list] of Object.entries(v.days)) { const r = rank(list); if (day < today && r.length > 1) out[r[0][0]] = (out[r[0][0]] ?? 0) + 1; }
+  for (const [day, list] of Object.entries(v.days)) if (!isWeek(day)) { const r = rank(list); if (day < today && r.length > 1) out[r[0][0]] = (out[r[0][0]] ?? 0) + 1; }
   return out;
 }
 
@@ -25,13 +25,13 @@ function Table({ view, day, today, me, most = 99 }: { view: BoardView; day: stri
           <span className="board-score">{e.score.toLocaleString()}</span>
         </li>
       ))}
-      {most === 99 && waiting.map((m) => <li key={m.id} className="waiting"><span className="board-place">–</span><span className="board-name">{m.name}</span><span className="board-how">{day === today ? 'not yet' : 'missed it'}</span><span className="board-score" /></li>)}
+      {most === 99 && waiting.map((m) => <li key={m.id} className="waiting"><span className="board-place">–</span><span className="board-name">{m.name}</span><span className="board-how">{day === today || isWeek(day) ? 'not yet' : 'missed it'}</span><span className="board-score" /></li>)}
       {!list.length && !waiting.length && <li className="waiting">Nobody yet</li>}
     </ol>
   );
 }
 
-/** The best few of the group, for the results. */
+/** The best few of the group, for the results of a day or a week. */
 export function FriendsToday({ today, onOpen }: { today: string; onOpen: () => void }) {
   const [view, setView] = useState<BoardView | null>(null), [note, setNote] = useState(''), m = membership();
   useEffect(() => {
@@ -55,7 +55,7 @@ export function Friends({ today, onClose }: { today: Daily; onClose: () => void 
   const [mine, setMine] = useState(membership), [view, setView] = useState<BoardView | null>(null);
   const [name, setName] = useState(mine?.name ?? ''), [code, setCode] = useState(invited ?? '');
   const [note, setNote] = useState(''), [busy, setBusy] = useState(false), [day, setDay] = useState(today.key), [copied, setCopied] = useState(false), [leaving, setLeaving] = useState(false);
-  const yesterday = dayAfter(today.key, -1);
+  const yesterday = dayAfter(today.key, -1), week = weekKey(today.key);
 
   const run = useCallback(async (f: () => Promise<void>) => {
     setBusy(true); setNote('');
@@ -81,7 +81,7 @@ export function Friends({ today, onClose }: { today: Daily; onClose: () => void 
 
   if (!mine) return (
     <Sheet title="Friends" onClose={onClose}>
-      <p className="sheet-text">{invited ? 'You are invited to a group. ' : ''}Compare each day's best score with your friends. Your name and your scores of the last week are stored online and shown to everyone who has the group's code.</p>
+      <p className="sheet-text">{invited ? 'You are invited to a group. ' : ''}Compare each day's best score, and the weekly challenge, with your friends. Your name and your scores of the last week are stored online and shown to everyone who has the group's code.</p>
       <form className="form" onSubmit={(e) => { e.preventDefault(); if (name.trim() && CODE.test(code)) void enter(code); }}>
         <label>Your name<input value={name} onChange={(e) => setName(e.target.value)} maxLength={NAME_MAX} autoComplete="nickname" /></label>
         <label>Group code<input value={code} onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6))} placeholder="from a friend" autoCapitalize="characters" autoComplete="off" spellCheck={false} /></label>
@@ -100,6 +100,7 @@ export function Friends({ today, onClose }: { today: Daily; onClose: () => void 
       <div className="tabs">
         <button aria-pressed={day === today.key} onClick={() => setDay(today.key)}>Today</button>
         <button aria-pressed={day === yesterday} onClick={() => setDay(yesterday)}>Yesterday</button>
+        <button aria-pressed={day === week} onClick={() => setDay(week)}>Challenge</button>
       </div>
       {view && <Table view={view} day={day} today={today.key} me={mine.me} />}
       <div className="board-note" role="status">{note || (busy && !view ? 'One moment…' : view && Object.keys(crowns(view, today.key)).length ? '♛ days won in the last week' : '')}</div>

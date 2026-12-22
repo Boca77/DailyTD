@@ -7,10 +7,10 @@ type Label = { x: number; y: number; text: string; age: number; color: string };
 const MAX = 420;
 const LABEL_MS = 850;
 
-/** 3x5 digits for the "+5" gold numbers. Each row is 3 bits. */
+/** 3x5 digits for the "+5" and "-40" gold numbers. Each row is 3 bits. */
 const FONT: Record<string, number[]> = {
   '0': [7, 5, 5, 5, 7], '1': [2, 6, 2, 2, 7], '2': [7, 1, 7, 4, 7], '3': [7, 1, 7, 1, 7], '4': [5, 5, 7, 1, 1],
-  '5': [7, 4, 7, 1, 7], '6': [7, 4, 7, 5, 7], '7': [7, 1, 2, 2, 2], '8': [7, 5, 7, 5, 7], '9': [7, 5, 7, 1, 7], '+': [0, 2, 7, 2, 0],
+  '5': [7, 4, 7, 1, 7], '6': [7, 4, 7, 5, 7], '7': [7, 1, 2, 2, 2], '8': [7, 5, 7, 5, 7], '9': [7, 5, 7, 1, 7], '+': [0, 2, 7, 2, 0], '-': [0, 0, 7, 0, 0],
 };
 
 export class Fx {

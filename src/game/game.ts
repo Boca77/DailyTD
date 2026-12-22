@@ -2,8 +2,8 @@
 // both read from this object. Positions are ground coordinates on the map plus a height
 // `z` above the ground, all in world px and ms, so any view of the map can draw them.
 import {
-  AURA, HEROIC, HILL, KNIGHT, CURSE, CYCLOPS_STUN, DEFENDERS, DRAGON_FIRE, ENEMIES, FREEZE_REST, KEEP_HP, MIN_DAMAGE, OIL, PACK, PLATE_ARMOR, SELL_REFUND, SPRINT, SPLASH_SHARE, START_GOLD, WAVE_COUNT, toughness, waveGold,
-  type DefLevel, type DefType, type EnemyType, type Look, type Trait,
+  AURA, BURST_RADIUS, HEAL, HEROIC, HILL, KNIGHT, CURSE, CYCLOPS_STUN, DEFENDERS, DRAGON_FIRE, ENEMIES, FREEZE_REST, KEEP_HP, MASTERY_AFTER, MIN_DAMAGE, OIL, PACK, PLATE_ARMOR, SELL_REFUND, SHIELD, SPRINT, THEFT, TRAITS, SPLASH_SHARE, START_GOLD, WAVE_COUNT, YOUNG_DRAGON_DAMAGE, toughness, waveGold,
+  type DefLevel, type DefType, type EnemyType, type Level, type Look, type Trait,
 } from './config';
 import { CHOOSES, SHAPES, SHRINE_DMG, TAR_BURN, type Stage } from './stage';
 import type { Twist } from './twists';
@@ -47,9 +47,13 @@ export type Enemy = {
   heldBy: number;
   /** burning oil hurt it last */
   burnt: boolean;
+  /** damage it takes while frozen, compared with usual */
+  brittle: number;
+  /** bursts if it dies cursed, with this share of its full health */
+  doom: number;
 };
 export type Defender = {
-  id: number; spot: number; type: DefType; level: 0 | 1 | 2;
+  id: number; spot: number; type: DefType; level: Level;
   /** training chosen at the third level */
   path: 0 | 1;
   x: number; y: number; cd: number;
@@ -60,6 +64,8 @@ export type Defender = {
   post: { x: number; y: number; /** how far along each road the post is, null for roads that pass elsewhere */ at: (number | null)[] }; hp: number; restUntil: number;
   /** castle guards called for a while: when they leave; 0 for heroes */
   leaves: number;
+  /** shots so far, for masters who do something special every few of them */
+  fired: number;
 };
 export type Shot = {
   id: number; /** the hero who fired */ owner?: number; kind: 'sword' | 'arrow' | 'magicBolt' | 'iceShard' | 'fireball' | 'pot';
@@ -68,13 +74,15 @@ export type Shot = {
   d0: number;
   dmg: number; magic: boolean; splash: number; slow: number; slowMs: number; speed: number;
   pierce: number; curseMs: number; freezeMs: number;
+  /** what masters add: see DefLevel */
+  heavy: boolean; burnMs: number; burn: number; burst: number; brittle: number; freezeAll: boolean;
 };
 /** Arrows coming down from the walls. */
 export type Rain = { id: number; x: number; y: number; r: number; t0: number; until: number; next: number };
-/** Burning oil on the road. */
-export type Fire = { id: number; x: number; y: number; r: number; t0: number; until: number };
+/** Fire on the road, from the oil or from a master mage. `dps`: damage per second. */
+export type Fire = { id: number; x: number; y: number; r: number; t0: number; until: number; dps: number };
 export type Effect = {
-  id: number; kind: 'hit' | 'death' | 'coin' | 'smash' | 'keep' | 'clang' | 'break' | 'oil' | 'blow' | 'fall' | 'guard' | 'rain' | 'frost' | 'muster' | 'leave'; x: number; y: number; z: number; t0: number; color: string;
+  id: number; kind: 'hit' | 'death' | 'coin' | 'smash' | 'keep' | 'clang' | 'break' | 'oil' | 'blow' | 'fall' | 'guard' | 'rain' | 'frost' | 'muster' | 'leave' | 'heal' | 'steal' | 'doom' | 'slain'; x: number; y: number; z: number; t0: number; color: string;
   /** gold earned (coin) */
   value?: number;
   /** who died (death) */
@@ -85,11 +93,11 @@ export type Effect = {
   /** died frozen or in burning oil */
   how?: 'ice' | 'fire';
   /** who struck (blow, hit) */
-  level?: 0 | 1 | 2;
+  level?: Level;
 };
 export type Aim = 'oil' | 'power';
 /** One move of the player: the step it was made in, what it was, and with what. */
-export type Move = [step: number, act: 'place' | 'train' | 'sell' | 'card' | 'wave' | 'oil' | 'pick' | 'power', a?: number | string, b?: number | string];
+export type Move = [step: number, act: 'place' | 'train' | 'sell' | 'card' | 'wave' | 'oil' | 'pick' | 'power' | 'mark', a?: number | string, b?: number | string];
 
 // Squares instead of square roots: these come out the same in every browser, even at an exact tie.
 const within = (dx: number, dy: number, r: number): boolean => dx * dx + dy * dy <= r * r;
@@ -98,11 +106,11 @@ const inside = (dx: number, dy: number, r: number): boolean => dx * dx + dy * dy
 const TYPES = Object.keys(DEFENDERS);
 
 /** A shot that does nothing special. */
-const PLAIN_HIT = { dmg: 0, magic: true, splash: 0, slow: 0, slowMs: 0, pierce: 0, curseMs: 0, freezeMs: 0 };
+const PLAIN_HIT = { dmg: 0, magic: true, splash: 0, slow: 0, slowMs: 0, pierce: 0, curseMs: 0, freezeMs: 0, heavy: false, burnMs: 0, burn: 0, burst: 0, brittle: 0, freezeAll: false };
 
 export type Result = { won: boolean; score: number; wave: number; hp: number; kills: number; heroic: boolean; breakdown: [string, number][];
   /** how it was done, for badges */
-  feats: { flawless: boolean; oil: number; heroes: number; kinds: number; gold: number; /** times the power was used */ power: number } };
+  feats: { flawless: boolean; oil: number; heroes: number; kinds: number; gold: number; /** times the power was used */ power: number; /** heroes at the last level */ masters: number } };
 
 export type Snapshot = {
   phase: Phase; gold: number; hp: number; score: number; wave: number; waveCount: number;
@@ -112,6 +120,8 @@ export type Snapshot = {
   power: PowerId | null; charges: number;
   /** cards to choose from before the next wave */
   offer: Boon[] | null; boons: Boon[]; heroic: boolean;
+  /** hearts at the start */
+  hearts: number;
 };
 
 export class Game {
@@ -135,6 +145,8 @@ export class Game {
   wave = 0;
   time = 0;
   speed = 1;
+  /** the first siege stands still while something is explained */
+  paused = false;
   kills = 0;
   enemies: Enemy[] = [];
   defenders: Defender[] = [];
@@ -158,6 +170,8 @@ export class Game {
   private mostHeroes = 0;
   private kinds = new Set<DefType>();
   result: Result | null = null;
+  /** the enemy all heroes aim at first, 0 for none */
+  focus = 0;
   selectedSpot: number | null = null;
 
   private queue: (Spawn & { at: number; lane: number })[] = [];
@@ -206,7 +220,7 @@ export class Game {
         phase: this.phase, gold: this.gold, hp: this.hp, score: this.score, wave: this.wave, waveCount: this.waveCount,
         enemiesLeft: this.enemies.length + this.queue.length, speed: this.speed, result: this.result,
         selectedSpot: this.selectedSpot, version: this.version,
-        oilWait: Math.ceil(this.oilCd / 1000), aiming: this.aiming, offer: this.offer, boons: this.boons, heroic: this.heroic, power: this.power, charges: this.charges,
+        oilWait: Math.ceil(this.oilCd / 1000), aiming: this.aiming, offer: this.offer, boons: this.boons, heroic: this.heroic, power: this.power, charges: this.charges, hearts: this.hearts,
       };
     }
     return this.snap;
@@ -245,6 +259,8 @@ export class Game {
     return { spawns: every ? spawns.flatMap((s, i) => (i % every === every - 1 && ENEMIES[s.type].cost ? [s, { ...s, delay: Math.round(s.delay * 0.6) }] : [s])) : spawns };
   }
 
+  /** Hearts at the start. */
+  get hearts(): number { return this.twist.hearts ?? KEEP_HP; }
   private get purse(): number { return (this.twist.startGold ?? START_GOLD) + (SHAPES[this.stage.shape].purse ?? 0); }
 
   /** Fresh attempt on the same daily map. */
@@ -257,7 +273,8 @@ export class Game {
     this.more = 0;
     this.phase = 'build';
     this.gold = this.purse;
-    this.hp = KEEP_HP;
+    this.hp = this.hearts;
+    this.focus = 0;
     this.score = 0;
     this.wave = 0;
     this.time = 0;
@@ -288,9 +305,9 @@ export class Game {
     this.moves.push(b === undefined ? (a === undefined ? [this.steps, act] : [this.steps, act, a]) : [this.steps, act, a, b]);
   }
 
-  /** Choose the great power, once, before the first wave. */
+  /** Choose the great power, once, before the first wave or right after it. */
   pickPower(id: PowerId): void {
-    if (this.power || this.phase !== 'build' || this.wave > 0 || !POWERS[id]) return;
+    if (this.power || this.phase !== 'build' || this.wave > 1 || !POWERS[id]) return;
     this.note('pick', id);
     this.power = id;
     this.changed();
@@ -323,7 +340,7 @@ export class Game {
         const post = this.postOf({ x: gx, y: gy });
         this.defenders.push({
           id: this.nextId++, spot: -1, type: 'knight', level: 1, path: 0, x: gx - (dy / n) * 30 * side, y: gy + (dx / n) * 30 * side, cd: 300, dx: -dx, dy: -dy,
-          attackUntil: 0, stunUntil: 0, invested: 0, offset: k * 400, post, hp: this.statsAt('knight', 1, 0, -1).hp ?? 0, restUntil: 0, leaves: t + GUARDS.ms,
+          attackUntil: 0, stunUntil: 0, invested: 0, offset: k * 400, post, hp: this.statsAt('knight', 1, 0, -1).hp ?? 0, restUntil: 0, leaves: t + GUARDS.ms, fired: 0,
         });
       }
       this.effect({ kind: 'muster', x: p.x, y: p.y, z: 0, color: '#eec05a' });
@@ -364,23 +381,37 @@ export class Game {
     return this.phase === 'build' || this.phase === 'wave';
   }
 
+  /** Whether this week's or day's rule lets this kind of hero in. */
+  allows(type: DefType): boolean { return this.twist.heroes?.includes(type) ?? true; }
+  /** How many more heroes may be placed; Infinity on most days. */
+  get room(): number { return (this.twist.most ?? Infinity) - this.defenders.filter((d) => !d.leaves).length; }
+
+  /** Everyone who can reach this enemy aims at it first; the same enemy again takes that back. */
+  mark(id: number): boolean {
+    if (this.phase !== 'wave' || !this.enemies.some((e) => e.id === id)) return false;
+    this.note('mark', id);
+    this.focus = this.focus === id ? 0 : id;
+    this.changed();
+    return true;
+  }
+
   heroCost(type: DefType): number {
     return Math.round((DEFENDERS[type].cost * (this.twist.heroCost ?? 1) * (this.twist.sale?.[type] ?? 1)) / 5) * 5;
   }
 
   /** What a hero can do at a level on a spot, with the day's twist, the hills and the chosen cards worked in. */
-  statsAt(type: DefType, level: 0 | 1 | 2, path: 0 | 1, spot: number): DefLevel {
-    const key = TYPES.indexOf(type) * 1000 + spot * 6 + level * 2 + path;
+  statsAt(type: DefType, level: Level, path: 0 | 1, spot: number): DefLevel {
+    const key = TYPES.indexOf(type) * 1000 + spot * 8 + level * 2 + path;
     let lv = this.known.get(key);
     if (!lv) this.known.set(key, (lv = this.workOut(type, level, path, spot)));
     return lv;
   }
-  private workOut(type: DefType, level: 0 | 1 | 2, path: 0 | 1, spot: number): DefLevel {
-    const spec = DEFENDERS[type], lv = level === 2 ? spec.paths[path] : spec.levels[level], high = this.layout.high[spot] && type !== 'knight';
+  private workOut(type: DefType, level: Level, path: 0 | 1, spot: number): DefLevel {
+    const spec = DEFENDERS[type], lv = level === 3 ? spec.paths[path].master : level === 2 ? spec.paths[path] : spec.levels[level], high = this.layout.high[spot] && type !== 'knight';
     const far = type === 'knight' ? 1 : (this.twist.range ?? 1) * this.times((b) => b.range) * (high ? HILL.range : 1);
     const dmg = lv.dmg * (spot === this.layout.shrine && type !== 'knight' ? SHRINE_DMG : 1) * this.times((b) => b.dmg?.[type]) * (high ? this.times((b) => b.highDmg) : 1);
     return {
-      ...lv, range: Math.round(lv.range * far), dmg: Math.round(dmg * 10) / 10, cooldown: lv.cooldown * this.times((b) => b.cooldown?.[type]),
+      ...lv, range: Math.round(lv.range * far), dmg: Math.round(dmg * 10) / 10, cooldown: lv.cooldown * (this.twist.haste ?? 1) * this.times((b) => b.cooldown?.[type]),
       slowMs: (lv.slowMs ?? 0) * (this.twist.slowMs ?? 1) * this.times((b) => b.slowMs), hp: lv.hp && Math.round(lv.hp * this.times((b) => b.knightHp)),
       pierce: Math.min(0.9, (lv.pierce ?? 0) + (type === 'archer' ? this.sum((b) => b.pierce) : 0)),
     };
@@ -421,7 +452,7 @@ export class Game {
 
   place(spot: number, type: DefType): boolean {
     const cost = this.heroCost(type);
-    if (!this.canAct() || this.defenderAt(spot) || this.gold < cost) return false;
+    if (!this.canAct() || this.defenderAt(spot) || this.gold < cost || !this.allows(type) || this.room < 1) return false;
     const p = this.layout.spots[spot], post = this.postOf(p), lane = post.at.findIndex((s) => s !== null), road = pointOnPath(this.layout.lanes[lane], post.at[lane]!);
     this.note('place', spot, type);
     this.gold -= cost;
@@ -429,7 +460,7 @@ export class Game {
     this.defenders.push({
       id: this.nextId++, spot, type, level: 0, path: 0, x: p.x, y: p.y, cd: 300, ...(type === 'knight' ? { dx: -road[2], dy: -road[3] } : this.towardRoad(p)),
       attackUntil: 0, stunUntil: 0, invested: cost, offset: (spot * 377) % 1000,
-      post, hp: this.statsAt(type, 0, 0, spot).hp ?? 0, restUntil: this.time + 500, leaves: 0,
+      post, hp: this.statsAt(type, 0, 0, spot).hp ?? 0, restUntil: this.time + 500, leaves: 0, fired: 0,
     });
     this.mostHeroes = Math.max(this.mostHeroes, this.defenders.filter((d) => !d.leaves).length);
     this.selectedSpot = null;
@@ -457,8 +488,9 @@ export class Game {
     this.effects.push({ ...e, id: this.nextId++, t0: this.time });
   }
 
+  get masteryOpen(): boolean { return this.wave >= MASTERY_AFTER; }
   upgradeCost(d: Defender): number | null {
-    return d.level >= 2 ? null : Math.round((DEFENDERS[d.type].upgradeCost[d.level as 0 | 1] * (this.twist.upgradeCost ?? 1) * this.times((b) => b.trainCost)) / 5) * 5;
+    return d.level >= 3 || this.twist.noTraining ? null : Math.round((DEFENDERS[d.type].upgradeCost[d.level as 0 | 1 | 2] * (this.twist.upgradeCost ?? 1) * this.times((b) => b.trainCost)) / 5) * 5;
   }
 
   /** `path` is the training to take when this is the step to the third level. */
@@ -466,11 +498,11 @@ export class Game {
     const d = this.defenderAt(spot);
     if (!d || !this.canAct()) return false;
     const cost = this.upgradeCost(d);
-    if (cost === null || this.gold < cost) return false;
+    if (cost === null || this.gold < cost || (d.level === 2 && !this.masteryOpen)) return false;
     this.note('train', spot, path);
     this.gold -= cost;
     d.invested += cost;
-    d.level = (d.level + 1) as 1 | 2;
+    d.level = (d.level + 1) as Level;
     if (d.level === 2) d.path = path;
     d.hp = this.stats(d).hp ?? 0; // new armour
     this.selectedSpot = null;
@@ -495,6 +527,7 @@ export class Game {
   // ---------------------------------------------------------------- simulation
 
   update(realDt: number): void {
+    if (this.paused) return;
     if (this.phase !== 'wave') {
       // the clock keeps running between waves so the last effects can finish
       if (this.effects.length) {
@@ -516,11 +549,13 @@ export class Game {
     // spawns
     while (this.queue.length && this.queue[0].at <= t) {
       const { type, look, trait, lane } = this.queue.shift()!;
-      const spec = ENEMIES[type], hp = Math.round(spec.hp * (type === 'dragon' ? this.twist.dragonHp ?? 1 : toughness(this.wave) * this.layout.might));
+      // young dragons that come before the last wave are smaller
+      const spec = ENEMIES[type], own = trait ? TRAITS[trait].hp ?? 1 : 1, young = Math.min(1, ((this.wave + 1) / WAVE_COUNT) * ((this.wave + 1) / WAVE_COUNT));
+      const hp = Math.max(1, Math.round(spec.hp * own * (type === 'dragon' ? (this.twist.dragonHp ?? 1) * young : toughness(this.wave) * this.layout.might * (this.twist.might ?? 1))));
       const e: Enemy = {
         id: this.nextId++, type, lane, s: 0, hp, maxHp: hp, x: 0, y: 0, dx: 0, dy: -1, flying: spec.flying,
         slowUntil: 0, slowAmt: 0, nextAbility: t + 2500, offset: (this.nextId * 397) % 1000, hitUntil: 0,
-        look, trait, plated: trait === 'plate', sprintUntil: 0, frozenUntil: 0, curseUntil: 0, urged: false, shielded: false, heldBy: 0, burnt: false,
+        look, trait, plated: trait === 'plate', sprintUntil: 0, frozenUntil: 0, curseUntil: 0, urged: false, shielded: false, heldBy: 0, burnt: false, brittle: 1, doom: 0,
       };
       this.placeEnemy(e);
       this.enemies.push(e);
@@ -537,7 +572,7 @@ export class Game {
       if (t < e.frozenUntil) continue;
       const pace = (t < e.slowUntil ? 1 - e.slowAmt : 1) * (e.urged ? PACK.speed : 1) * (t < e.sprintUntil ? SPRINT.speed : 1);
       const road = this.layout.lanes[e.lane], hill = e.flying ? 1 : caltrops * Math.max(0.7, Math.min(1.3, 1 - gradeAt(road, e.s) * HILL.climb)) * paceAt(road, e.s);
-      if (!e.heldBy) e.s += (ENEMIES[e.type].speed * (this.twist.speed?.[e.type] ?? 1) * pace * hill * dt) / 1000;
+      if (!e.heldBy) e.s += (ENEMIES[e.type].speed * (e.trait ? TRAITS[e.trait].speed ?? 1 : 1) * (this.twist.speed?.[e.type] ?? 1) * pace * hill * dt) / 1000;
       e.s = Math.round(e.s * 1e6) / 1e6;
       this.placeEnemy(e);
       if (e.type === 'cyclops' && t >= e.nextAbility) {
@@ -548,6 +583,15 @@ export class Game {
           if (inside(at.x - e.x, at.y - e.y, CYCLOPS_STUN.radius)) { d.stunUntil = t + CYCLOPS_STUN.ms; hit = true; }
         }
         if (hit) this.effect({ kind: 'smash', x: e.x, y: e.y, z: 0, color: '#e0c890' });
+      }
+      if (e.trait === 'shaman' && t >= e.nextAbility) {
+        e.nextAbility = t + HEAL.every;
+        let any = false;
+        for (const q of this.enemies) if (q !== e && !q.flying && q.hp > 0 && q.hp < q.maxHp && inside(q.x - e.x, q.y - e.y, HEAL.radius)) {
+          q.hp = Math.min(q.maxHp, q.hp + q.maxHp * (q.type === 'warlord' ? HEAL.boss : HEAL.share));
+          any = true;
+        }
+        if (any) this.effect({ kind: 'heal', x: e.x, y: e.y, z: 0, color: '#a8c080', on: e.id });
       }
       if (e.type === 'dragon' && t >= e.nextAbility) {
         e.nextAbility = t + DRAGON_FIRE.every;
@@ -568,9 +612,16 @@ export class Game {
     const arrived = this.enemies.filter((e) => e.s >= this.travel(e));
     if (arrived.length) {
       for (const e of arrived) {
+        if (e.trait === 'thief') {
+          const take = Math.min(this.gold, Math.round((THEFT.gold + THEFT.perWave * this.wave) * (this.twist.theft ?? 1)));
+          this.gold -= take;
+          this.effect({ kind: 'steal', x: this.layout.gate.x, y: this.layout.gate.y, z: 24, color: '#e0643e', value: take });
+          continue;
+        }
         if (this.guard > 0 && e.type !== 'dragon') { this.guard--; this.effect({ kind: 'guard', x: this.layout.gate.x, y: this.layout.gate.y, z: 0, color: '#c9ccc8' }); continue; }
-        this.lostHearts += ENEMIES[e.type].damage;
-        this.hp = Math.max(0, this.hp - ENEMIES[e.type].damage);
+        const harm = e.type === 'dragon' && this.wave < WAVE_COUNT - 1 ? YOUNG_DRAGON_DAMAGE : ENEMIES[e.type].damage;
+        this.lostHearts += harm;
+        this.hp = Math.max(0, this.hp - harm);
         this.effect({ kind: 'keep', x: this.layout.gate.x, y: this.layout.gate.y, z: 0, color: '#e04828' });
       }
       this.enemies = this.enemies.filter((e) => !arrived.includes(e));
@@ -585,14 +636,15 @@ export class Game {
       const spec = DEFENDERS[d.type], lv = this.stats(d);
       if (d.type === 'knight') { this.strike(d, lv); continue; }
       const seen = this.enemies.filter((e) => (!e.flying || spec.hitsAir) && within(e.x - d.x, e.y - d.y, lv.range))
-        .map((e) => ({ e, k: this.left(e) })).sort((a, b) => a.k - b.k);
+        .map((e) => ({ e, k: e.id === this.focus ? -1 : this.left(e) })).sort((a, b) => a.k - b.k);
       if (!seen.length) continue;
-      // aim at whoever is furthest along
+      // aim at the marked one, or whoever is furthest along
       const first = seen[0].e;
       d.dx = first.x - d.x; d.dy = first.y - d.y;
       if (d.cd > 0) continue;
       d.cd = lv.cooldown;
       d.attackUntil = t + ATTACK_MS;
+      d.fired++;
       for (let k = 0; k < (lv.arrows ?? 1); k++) {
         const e = seen[Math.min(k, seen.length - 1)].e, z = MUZZLE_Z[d.type] - k * 5, tz = CHEST_Z[e.type];
         this.shots.push({
@@ -600,6 +652,8 @@ export class Game {
           d0: Math.hypot(e.x - d.x, e.y - d.y, tz - z),
           dmg: lv.dmg, magic: spec.magic, splash: lv.splash ?? 0, slow: lv.slow ?? 0, slowMs: lv.slowMs ?? 0,
           pierce: lv.pierce ?? 0, curseMs: lv.curseMs ?? 0, freezeMs: lv.freezeMs ?? 0,
+          heavy: !!lv.heavy && d.fired % lv.heavy === 0, burnMs: lv.burnMs ?? 0, burn: lv.burn ?? 0, burst: lv.burst ?? 0, brittle: lv.brittle ?? 1,
+          freezeAll: !!lv.deepEvery && d.fired % lv.deepEvery === 0,
           speed: spec.shot === 'magicBolt' ? 0.17 : 0.24,
         });
       }
@@ -632,33 +686,37 @@ export class Game {
       }
       if (s.kind === 'pot') {
         this.effect({ kind: 'oil', x: s.tx, y: s.ty, z: 0, color: '#ff8030' });
-        this.fires.push({ id: this.nextId++, x: s.tx, y: s.ty, r: this.oilRadius, t0: t, until: t + OIL.ms * (this.twist.oilMs ?? 1) * (this.layout.zones.some((z) => z.kind === 'tar' && inside(z.x - s.tx, z.y - s.ty, z.r)) ? TAR_BURN : 1) });
+        this.fires.push({ id: this.nextId++, x: s.tx, y: s.ty, r: this.oilRadius, t0: t, dps: OIL.perSecond, until: t + OIL.ms * (this.twist.oilMs ?? 1) * (this.layout.zones.some((z) => z.kind === 'tar' && inside(z.x - s.tx, z.y - s.ty, z.r)) ? TAR_BURN : 1) });
         for (const e of this.enemies) if (!e.flying && within(e.x - s.tx, e.y - s.ty, this.oilRadius)) this.hurt(e, OIL.dmg, true, 0);
         continue;
       }
       const color = s.kind === 'arrow' ? '#fffaf0' : s.kind === 'iceShard' ? '#9ce4f8' : '#f0a8ff';
-      this.effect({ kind: 'hit', x: s.tx, y: s.ty, z: s.tz, color, level: from?.level, on: s.targetEnemy, px: from ? s.tx - from.x : 0, py: from ? s.ty - from.y : 0, force: s.kind === 'arrow' ? Math.min(3, s.dmg / 5 + 0.6) : s.kind === 'magicBolt' ? 2.4 : 0.8 });
+      this.effect({ kind: 'hit', x: s.tx, y: s.ty, z: s.tz, color, level: from?.level, on: s.targetEnemy, px: from ? s.tx - from.x : 0, py: from ? s.ty - from.y : 0, force: s.kind === 'arrow' ? (s.heavy ? 5 : Math.min(3, s.dmg / 5 + 0.6)) : s.kind === 'magicBolt' ? 2.4 : 0.8 });
+      if (s.burnMs) this.fires.push({ id: this.nextId++, x: s.tx, y: s.ty, r: Math.round(s.splash * 0.55), t0: t, dps: s.burn, until: t + s.burnMs });
       const victims = this.enemies.filter((e) => e.id === s.targetEnemy || (s.splash > 0 && !e.flying && within(e.x - s.tx, e.y - s.ty, s.splash)));
       for (const e of victims) {
+        if (s.kind === 'arrow' && !s.heavy && from && this.covered(e, from)) { this.effect({ kind: 'clang', x: e.x, y: e.y, z: s.tz, color: '#d8dce0' }); continue; }
         if (e.plated && s.magic) { e.plated = false; e.look = 0; this.effect({ kind: 'break', x: e.x, y: e.y, z: 24, color: '#9a9ea2' }); }
         else if (e.plated && s.kind === 'arrow') this.effect({ kind: 'clang', x: e.x, y: e.y, z: s.tz, color: '#d8dce0' });
         e.burnt = false;
-        this.hurt(e, s.dmg * (e.id === s.targetEnemy ? 1 : SPLASH_SHARE), s.magic, s.pierce);
-        if (s.curseMs) e.curseUntil = t + s.curseMs;
+        this.hurt(e, s.dmg * (e.id === s.targetEnemy ? 1 : SPLASH_SHARE) * (s.heavy ? 3 : 1), s.magic, s.heavy ? 1 : s.pierce);
+        if (s.curseMs) { e.curseUntil = t + s.curseMs; e.doom = s.burst; }
         if (e.trait === 'calm') continue;
         const boss = e.type === 'dragon' || e.type === 'warlord', k = boss ? 0.5 : 1; // bosses shrug off half the chill
         if (s.slow) {
           e.slowAmt = t < e.slowUntil ? Math.max(e.slowAmt, s.slow * k) : s.slow * k;
           e.slowUntil = Math.max(e.slowUntil, t + s.slowMs * k);
         }
-        if (s.freezeMs && e.id === s.targetEnemy && !boss && t >= e.frozenUntil + FREEZE_REST) e.frozenUntil = t + s.freezeMs;
+        // the masters of the group freeze strike only with every few shards
+        const strikes = s.freezeAll || (s.freezeMs && s.splash === 0 && e.id === s.targetEnemy);
+        if (strikes && !boss && t >= e.frozenUntil + FREEZE_REST) { e.frozenUntil = t + s.freezeMs; e.brittle = s.brittle; }
       }
     }
     this.shots = this.shots.filter((s) => s.speed > 0);
 
-    // burning oil
+    // fire on the road
     for (const f of this.fires) for (const e of this.enemies) {
-      if (!e.flying && within(e.x - f.x, e.y - f.y, f.r)) { e.burnt = true; e.hp -= (OIL.perSecond * (e.shielded ? AURA.share : 1) * (t < e.curseUntil ? CURSE : 1) * dt) / 1000; }
+      if (!e.flying && within(e.x - f.x, e.y - f.y, f.r)) { e.burnt = true; e.hp -= (f.dps * (e.shielded ? AURA.share : 1) * (t < e.curseUntil ? CURSE : 1) * dt) / 1000; }
     }
     this.fires = this.fires.filter((f) => t < f.until);
     // arrows from the walls
@@ -676,12 +734,21 @@ export class Game {
       if (Math.ceil(this.oilCd / 1000) !== was) dirty = true;
     }
 
-    // deaths
+    // deaths; the doomed burst, which may take others along
     const dead = this.enemies.filter((e) => e.hp <= 0);
+    for (let k = 0; k < dead.length; k++) {
+      const e = dead[k];
+      if (!e.doom || t >= e.curseUntil) continue;
+      this.effect({ kind: 'doom', x: e.x, y: e.y, z: 12, color: '#c79be0' });
+      for (const q of this.enemies) if (q !== e && q.hp > 0 && !q.flying && within(q.x - e.x, q.y - e.y, BURST_RADIUS)) {
+        this.hurt(q, e.maxHp * e.doom, true, 0);
+        if (q.hp <= 0) dead.push(q);
+      }
+    }
     if (dead.length) {
       for (const e of dead) {
         const spec = ENEMIES[e.type];
-        const pay = spec.gold + this.sum((b) => b.bounty);
+        const pay = Math.round((spec.gold * (e.trait ? TRAITS[e.trait].gold ?? 1 : 1) + this.sum((b) => b.bounty)) * (this.twist.killGold ?? 1));
         this.gold += pay;
         this.score += Math.round(spec.score * this.worth);
         this.kills++;
@@ -693,6 +760,7 @@ export class Game {
       this.enemies = this.enemies.filter((e) => !ids.has(e.id));
       dirty = true;
     }
+    if (this.focus && !this.enemies.some((e) => e.id === this.focus)) this.focus = 0;
     this.effects = this.effects.filter((e) => t - e.t0 < effectMs(e));
 
     // wave cleared
@@ -724,7 +792,7 @@ export class Game {
       let held = this.enemies.filter((e) => e.heldBy === d.id).length, worn = 0;
       for (const e of this.enemies) {
         const post = d.post.at[e.lane];
-        if (held >= lv.block! || e.flying || e.heldBy || post === null) continue;
+        if (held >= lv.block! || e.flying || e.heldBy || e.trait === 'thief' || post === null) continue;
         // they line up in front of him, big ones a step further off
         const gap = (e.type === 'cyclops' || e.type === 'warlord' ? 22 : 13) + Math.floor(held / 2) * 7;
         if (e.s >= post - gap && e.s <= post + 6) { e.heldBy = d.id; held++; }
@@ -733,16 +801,25 @@ export class Game {
       d.hp = Math.min(full, d.hp + ((held ? -worn : full * KNIGHT.heal) * dt) / 1000);
       if (d.hp <= 0) {
         d.hp = full;
-        d.restUntil = t + KNIGHT.restMs;
+        d.restUntil = t + this.restOf(d);
         if (d.leaves) d.leaves = t;
         this.effect({ kind: 'fall', x: d.post.x, y: d.post.y, z: 0, color: '#9a9ea2' });
       }
     }
   }
 
+  /** How long a beaten knight takes to come back. */
+  restOf(d: Defender): number { return this.stats(d).restMs ?? KNIGHT.restMs; }
+
+  /** Whether a shield is between this enemy and whoever shot at it. A knight keeps the shield busy, frozen arms do not lift it. */
+  private covered(e: Enemy, from: { x: number; y: number }): boolean {
+    return !e.flying && this.enemies.some((q) => q.trait === 'shield' && q.hp > 0 && !q.heldBy && this.time >= q.frozenUntil && within(q.x - e.x, q.y - e.y, SHIELD.radius)
+      && q.dx * (from.x - q.x) + q.dy * (from.y - q.y) > 0);
+  }
+
   private strike(d: Defender, lv: DefLevel): void {
     if (this.time < d.restUntil) return;
-    const held = this.enemies.filter((e) => e.heldBy === d.id).sort((a, b) => a.hp - b.hp);
+    const held = this.enemies.filter((e) => e.heldBy === d.id).sort((a, b) => (b.id === this.focus ? 1 : 0) - (a.id === this.focus ? 1 : 0) || a.hp - b.hp);
     if (!held.length) return;
     d.dx = held[0].x - d.post.x || held[0].dx * -1; d.dy = held[0].y - d.post.y || held[0].dy * -1;
     if (d.cd > 0) return;
@@ -751,6 +828,7 @@ export class Game {
     for (const e of lv.sweep ? held : held.slice(0, 1)) {
       e.burnt = false;
       this.hurt(e, lv.dmg, false, lv.pierce ?? 0);
+      if (lv.execute && e.type !== 'warlord' && e.hp > 0 && e.hp < e.maxHp * lv.execute) { e.hp = 0; this.effect({ kind: 'slain', x: e.x, y: e.y, z: CHEST_Z[e.type], color: '#ffe8b0' }); }
       this.effect({ kind: 'blow', x: e.x, y: e.y, z: CHEST_Z[e.type], color: '#ffe8b0', on: e.id, px: e.x - d.post.x, py: e.y - d.post.y, force: 1.4 + d.level * 0.6, level: d.level });
     }
   }
@@ -760,7 +838,7 @@ export class Game {
 
   private hurt(e: Enemy, dmg: number, magic: boolean, pierce: number): void {
     const armor = magic ? 0 : (e.plated ? PLATE_ARMOR : ENEMIES[e.type].armor) * (1 - pierce);
-    e.hp -= Math.max(MIN_DAMAGE, dmg - armor) * (this.time < e.curseUntil ? CURSE : 1) * (e.shielded ? AURA.share : 1) * (e.type === 'dragon' ? this.times((b) => b.dragonDmg) : 1);
+    e.hp -= Math.max(MIN_DAMAGE, dmg - armor) * (this.time < e.curseUntil ? CURSE : 1) * (this.time < e.frozenUntil ? e.brittle : 1) * (e.shielded ? AURA.share : 1) * (e.type === 'dragon' ? this.times((b) => b.dragonDmg) : 1);
     e.hitUntil = this.time + 90;
     if (e.trait === 'sprint') e.sprintUntil = this.time + SPRINT.ms;
   }
@@ -796,7 +874,7 @@ export class Game {
     }
     this.phase = won ? 'won' : 'lost';
     this.result = { won, score: this.score, heroic: this.heroic, wave: Math.min(this.wave + (won ? 0 : 1), this.waveCount), hp: this.hp, kills: this.kills, breakdown,
-      feats: { flawless: !this.lostHearts, oil: this.oilUsed, heroes: this.mostHeroes, kinds: this.kinds.size, gold: this.gold, power: this.moves.filter((m) => m[1] === 'power').length } };
+      feats: { flawless: !this.lostHearts, oil: this.oilUsed, heroes: this.mostHeroes, kinds: this.kinds.size, gold: this.gold, power: this.moves.filter((m) => m[1] === 'power').length, masters: this.defenders.filter((d) => d.level === 3).length } };
     this.shots = [];
     this.fires = [];
     this.rains = [];

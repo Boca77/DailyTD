@@ -1,12 +1,11 @@
 import type { Snapshot } from '../game/game';
-import { KEEP_HP } from '../game/config';
 import type { Stage } from '../game/stage';
 import { BannerIcon, BookIcon } from './Icons';
 import { ShuffleIcon } from './Shuffle';
 
-type Props = { sound: { on: boolean; toggle: () => void }; snap: Snapshot; triesLeft: number; siege: number; stage: Stage; practice: boolean; onShuffle: () => void; onOpen: (sheet: 'chronicle' | 'friends') => void };
+type Props = { sound: { on: boolean; toggle: () => void }; snap: Snapshot; triesLeft: number; siege: number; stage: Stage; practice: boolean; /** the weekly challenge is on */ week: boolean; onShuffle: () => void; onOpen: (sheet: 'chronicle' | 'friends') => void };
 
-export function Hud({ sound, snap, triesLeft, siege, stage, practice, onShuffle, onOpen }: Props) {
+export function Hud({ sound, snap, triesLeft, siege, stage, practice, week, onShuffle, onOpen }: Props) {
   const inGame = snap.phase !== 'ready', { twist } = stage;
   return (
     <div className="hud" onPointerDown={(e) => e.stopPropagation()}>
@@ -21,14 +20,14 @@ export function Hud({ sound, snap, triesLeft, siege, stage, practice, onShuffle,
           ))}
         </div>
         <span className="hud-sub">
-          {practice ? 'Practice' : `${snap.heroic ? 'Heroic' : 'Siege'} #${siege}`}
+          {practice ? 'Practice' : `${week ? 'Week' : snap.heroic ? 'Heroic' : 'Siege'} #${siege}`}
           {inGame && <> · Wave {Math.min(snap.wave + 1, snap.waveCount)}/{snap.waveCount}</>}
         </span>
         {inGame && <span className="hud-sub place">{stage.name}</span>}
         {inGame && twist.name && <span className="hud-sub twist" title={twist.text}>{twist.name}</span>}
         {inGame && (
-          <span className={`keep-hp ${snap.hp <= 5 ? 'low' : ''}`}>
-            ♥ {snap.hp}{snap.hp <= KEEP_HP && `/${KEEP_HP}`}
+          <span className={`keep-hp ${snap.hp <= Math.min(5, snap.hearts - 1) ? 'low' : ''}`}>
+            ♥ {snap.hp}{snap.hp <= snap.hearts && `/${snap.hearts}`}
           </span>
         )}
       </div>

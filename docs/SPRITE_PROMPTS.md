@@ -72,7 +72,7 @@ Start with **idle** or **walk** for each character. That single animation is eno
 
 - *cast:* raises the staff, the crystal flares with a ring of ice shards and snowflakes
 
-**Knight** (the only hero without a painting; the game dresses up the archer's body for now)
+**Knight** (still needed, and the only hero without a painting; the game dresses up the archer's body for now)
 
 Made the way the archer was: one still picture first, then three short videos that all start from that same still.
 

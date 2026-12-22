@@ -32,12 +32,32 @@ export function msUntilMidnight(now = new Date()): number {
   return next.getTime() - now.getTime();
 }
 
+/** Time until the next Monday begins, when a new weekly challenge opens. */
+export function msUntilMonday(now = new Date()): number {
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7 - ((now.getDay() + 6) % 7)).getTime() - now.getTime();
+}
+
 /** The date `n` days after another. */
 export function dayAfter(key: string, n = 1): string {
   const [y, m, d] = key.split('-').map(Number);
   return localDateKey(new Date(y, m - 1, d + n));
 }
 
+/** The Monday of a day's week. */
+export function mondayOf(key: string): string {
+  const n = dayNumber(key);
+  return new Date((n - ((n + 3) % 7)) * 86400000).toISOString().slice(0, 10); // day 0 was a Thursday
+}
+/** Under what name a weekly challenge is saved: w and its Monday. */
+export const weekKey = (day: string): string => `w${mondayOf(day)}`;
+export const WEEK_KEY = /^w\d{4}-\d\d-\d\d$/;
+/** Number of a week's challenge, from 1. */
+export const weekNumber = (key: string): number => Math.max(1, Math.round((dayNumber(key.slice(1)) - dayNumber(mondayOf(LAUNCH_DATE))) / 7) + 1);
+
+export const isWeek = (key: string): boolean => WEEK_KEY.test(key);
+/** A day's siege, or a week's challenge (then `siege` counts the weeks). */
 export type Daily = { key: string; seed: number; siege: number };
-export const dailyOf = (key: string): Daily => ({ key, seed: seedFromKey(key), siege: siegeNumber(key) });
+export const dailyOf = (key: string): Daily => ({ key, seed: seedFromKey(key), siege: isWeek(key) ? weekNumber(key) : siegeNumber(key) });
+/** The weekly challenge running on a day. */
+export const weekOf = (day: string): Daily => dailyOf(weekKey(day));
 export const today = (): Daily => dailyOf(localDateKey());

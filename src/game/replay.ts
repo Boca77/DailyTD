@@ -23,6 +23,7 @@ export function replay(stage: Stage, moves: Move[], heroic: boolean): Result | n
     else if (act === 'wave') g.startWave();
     else if (act === 'oil') g.pourOil(Number(a), Number(b));
     else if (act === 'pick') g.pickPower(a as PowerId);
+    else if (act === 'mark') g.mark(Number(a));
     else if (act === 'power') g.usePower(Number(a), Number(b));
     else return null;
   }

@@ -1,6 +1,6 @@
 // Saved in the browser. Only a player who joins a group of friends sends scores anywhere (src/friends).
 import { TRIES_PER_DAY } from './config';
-import { dayAfter } from './daily';
+import { dayAfter, isWeek } from './daily';
 
 const dayBefore = (key: string) => dayAfter(key, -1);
 
@@ -8,8 +8,9 @@ export type Attempt = { score: number; won: boolean; wave: number; hp: number; h
 export type DayRecord = { triesUsed: number; best: number; attempts: Attempt[] };
 export type Stats = { played: number; wins: number; streak: number; maxStreak: number; lastDay: string | null };
 
-const dayKey = (key: string) => DAY + key;
-const DAY = 'dailykeep:v1:day:', STATS = 'dailykeep:v1:stats', BADGES = 'dailykeep:v1:badges';
+/** Weekly challenges are kept apart from the days: they count for no streak. */
+const dayKey = (key: string) => (isWeek(key) ? WEEK : DAY) + key;
+const DAY = 'dailykeep:v1:day:', WEEK = 'dailykeep:v1:week:', STATS = 'dailykeep:v1:stats', BADGES = 'dailykeep:v1:badges';
 
 function read<T>(k: string, fallback: T): T {
   try {
@@ -40,6 +41,7 @@ export function finishAttempt(key: string, a: Attempt): DayRecord {
   rec.attempts.push(a);
   rec.best = Math.max(rec.best, a.score);
   write(dayKey(key), rec);
+  if (isWeek(key)) return rec;
 
   const s = read<Stats>(STATS, { played: 0, wins: 0, streak: 0, maxStreak: 0, lastDay: null });
   if (s.lastDay !== key) {

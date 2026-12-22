@@ -10,8 +10,12 @@ import { INK, LitCanvas, hexToRgba, mix, rng, selectiveOutline } from './pixel';
 import { rawFrame, type IndexedSheet } from './imported';
 import type { DefType } from '../game/config';
 
-/** Outfits: levels 1 to 3, and 3 is the third level's other training. */
-export type HeroLevel = 0 | 1 | 2 | 3;
+/** Outfits: levels 1 to 3; 3 is the third level's other training; 4 and 5 are the masters of the two. */
+export type HeroLevel = 0 | 1 | 2 | 3 | 4 | 5;
+/** Room above a master's head for the pennant. */
+export const MASTER_TOP = 11;
+/** Empty rows above the head in an outfit's frames. */
+export const topOf = (level: HeroLevel): number => (level > 3 ? PAD.top + MASTER_TOP : PAD.top);
 
 /** Room around the source frame for mantles. */
 export const PAD = { x: 9, top: 4 };
@@ -319,6 +323,37 @@ const POSES: Record<string, Pose> = {
 };
 const DRESSERS: Record<DefType, Dresser> = { archer: dressArcher, mage: dressMage, icewizard: dressIce, knight: dressKnight };
 
+/** Cloth and mark of each master's pennant: first and second training. */
+const PENNANT: Record<DefType, [Tones, Tones]> = {
+  archer: [['#9a4234', '#77302a', '#532322', '#2f1a1b'], ['#64807f', '#496264', '#33464a', '#1f2b2f']],
+  mage: [['#a8602f', '#824524', '#5a2e1c', '#331d16'], ['#7c5a94', '#5b4070', '#402c50', '#261b30']],
+  icewizard: [['#5f80a8', '#456287', '#2f4563', '#1c293c'], ['#cfd6d6', '#a4afb3', '#78858c', '#4b555d']],
+  knight: [['#c0ad82', '#978560', '#6b5d43', '#3f372a'], ['#96583e', '#74412f', '#512d22', '#2f1c17']],
+};
+/** A master carries a torn pennant on a lance shaft behind the shoulder: seen from afar, and no heavier on the body. */
+function raisePennant(src: LitCanvas, tones: Tones, x: number, frame: number, frames: number): LitCanvas {
+  const pc = new LitCanvas(src.w, src.h + MASTER_TOP);
+  pc.paste(src, 0, MASTER_TOP);
+  pc.emissive.paste(src.emissive, 0, MASTER_TOP);
+  pc.lights = src.lights.map((l) => ({ ...l, y: l.y + MASTER_TOP }));
+  const back = new LitCanvas(pc.w, pc.h), foot = MASTER_TOP + PAD.top + 24, turn = (frame / frames) * Math.PI * 2;
+  for (let y = 2; y < foot; y++) { const px = x + Math.round((y - foot) * 0.09); back.set(px, y, '#7a6048'); back.set(px + 1, y, y % 6 === 3 ? '#2f241c' : '#4c3a2b'); }
+  const px = x + Math.round((2 - foot) * 0.09);
+  for (const [i, j, c] of [[0, 0, '#a5a39c'], [0, 1, '#a5a39c'], [1, 1, '#66645f'], [1, 2, '#66645f'], [0, 2, '#8b8a86']] as const) back.set(px + i, j, c); // iron tip
+  for (let i = 0; i < 12; i++) {
+    const fold = Math.sin(turn - i * 0.75), wave = Math.round(fold * (i / 11) * 1.6), tall = 12 - Math.round(i * 0.35), torn = (i * 7) % 5 === 1 ? 1 : 0;
+    for (let j = 0; j < tall - torn; j++) {
+      if (i > 7 && Math.abs(j - tall / 2) < (i - 7) * 0.8) continue; // swallow tail
+      const band = j === 4 || j === 5, t = 1.1 - Math.cos(turn - i * 0.75) * 0.9 + j / 9 + ((i * 5 + j * 3) % 7 === 0 ? 0.6 : 0);
+      const c = tones[Math.max(0, Math.min(3, Math.round(t)))];
+      back.set(px - 1 - i, 4 + j + wave, band ? mix(c, '#cdbf9c', 0.45) : c);
+    }
+  }
+  selectiveOutline(back, 0.8);
+  for (let y = 0; y < pc.h; y++) for (let k = 0; k < pc.w; k++) { const c = back.get(k, y); if (c !== null && pc.get(k, y) === null) pc.set(k, y, c); }
+  return pc;
+}
+
 /** Finished frames. The mage and ice wizard attack with their idle frames, and the menu reuses them too. */
 const wardrobe = new Map<string, LitCanvas>();
 
@@ -326,12 +361,18 @@ const wardrobe = new Map<string, LitCanvas>();
 export function heroFrame(type: DefType, pose: string, sheet: IndexedSheet, level: HeroLevel, frame: number): LitCanvas {
   const key = `${pose} ${level} ${frame}`, done = wardrobe.get(key);
   if (done) return done;
+  if (level > 3) {
+    const plain = heroFrame(type, pose, sheet, level === 4 ? 2 : 3, frame), at = POSES[pose], chest = track(sheet, frame, at.chest);
+    const made = raisePennant(plain, PENNANT[type][level - 4], PAD.x + at.left[0] - 1 + chest.dx, frame, sheet.frames.length);
+    wardrobe.set(key, made);
+    return made;
+  }
   const p = POSES[pose], src = rawFrame(sheet, frame);
   const pc = new LitCanvas(src.w + PAD.x * 2, src.h + PAD.top);
   pc.paste(src, PAD.x, PAD.top);
   pc.emissive.paste(src.emissive, PAD.x, PAD.top);
   pc.lights = src.lights.map((l) => ({ ...l, x: l.x + PAD.x, y: l.y + PAD.top }));
-  DRESSERS[type](pc, level === 3 ? 2 : level, level === 3, { frame, pose: p, head: track(sheet, frame, p.head), chest: track(sheet, frame, p.chest), sway: Math.sin((frame / sheet.frames.length) * Math.PI * 2) * 1.6 });
+  DRESSERS[type](pc, level === 3 ? 2 : (level as 0 | 1 | 2), level === 3, { frame, pose: p, head: track(sheet, frame, p.head), chest: track(sheet, frame, p.chest), sway: Math.sin((frame / sheet.frames.length) * Math.PI * 2) * 1.6 });
   selectiveOutline(pc, 0.8);
   wardrobe.set(key, pc);
   return pc;

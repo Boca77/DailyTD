@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Game, Snapshot } from '../game/game';
-import { msUntilMidnight } from '../game/daily';
+import { msUntilMidnight, msUntilMonday } from '../game/daily';
 import { POWERS } from '../game/powers';
 import { PowerButton } from './Powers';
 import { finishTip, tipFor } from './guide';
@@ -14,6 +14,10 @@ type Props = {
   /** Free practice round (temporary) */
   onReplay: () => void;
   torch: Torch | null;
+  /** the weekly challenge is on */
+  week: boolean;
+  /** the first siege is being explained */
+  guiding: boolean;
 };
 
 /** Small pixel torch: wooden handle, flame on top. Flame dims when off. */
@@ -77,27 +81,29 @@ function Tip({ game }: { game: Game }) {
   );
 }
 
-function useCountdown(active: boolean): string {
-  const [ms, setMs] = useState(msUntilMidnight());
+function useCountdown(active: boolean, week: boolean): string {
+  const until = week ? msUntilMonday : msUntilMidnight, [ms, setMs] = useState(until());
   useEffect(() => {
     if (!active) return;
-    const id = setInterval(() => setMs(msUntilMidnight()), 1000);
+    setMs(until());
+    const id = setInterval(() => setMs(until()), 1000);
     return () => clearInterval(id);
-  }, [active]);
+  }, [active, until]);
   const s = Math.floor(ms / 1000);
   const p = (n: number) => String(n).padStart(2, '0');
+  if (s >= 86400) return `${Math.floor(s / 86400)} d ${Math.floor((s % 86400) / 3600)} h`;
   return `${p(Math.floor(s / 3600))}:${p(Math.floor((s % 3600) / 60))}:${p(s % 60)}`;
 }
 
-export function BottomBar({ game, snap, triesLeft, onStart, onReplay, torch, heroicOpen }: Props) {
+export function BottomBar({ game, snap, triesLeft, onStart, onReplay, torch, heroicOpen, week, guiding }: Props) {
   const done = triesLeft <= 0 && (snap.phase === 'ready' || snap.phase === 'won' || snap.phase === 'lost');
-  const countdown = useCountdown(done);
+  const countdown = useCountdown(done, week);
   let content: React.ReactNode = null;
 
   if (done) {
     content = (
       <div className="bar-row">
-        <div className="bar-note">New siege in {countdown}</div>
+        <div className="bar-note">{week ? 'New challenge' : 'New siege'} in {countdown}</div>
         {snap.phase === 'ready' && (
           <button className="action ghost" onClick={onReplay} title="Play again for practice. Does not use a try or change your best.">
             ↻ Replay
@@ -112,10 +118,10 @@ export function BottomBar({ game, snap, triesLeft, onStart, onReplay, torch, her
         {heroicOpen && <button className="action heroic" onClick={() => onStart(true)}>Heroic ▶</button>}
       </div>
     );
-  } else if (snap.phase === 'build' && (snap.power || snap.wave > 0)) {
+  } else if (snap.phase === 'build' && (snap.power || snap.wave > 0 || guiding)) {
     content = (
       <>
-        <WavePreview game={game} wave={snap.wave} version={snap.version} />
+        {!guiding && <WavePreview game={game} wave={snap.wave} version={snap.version} />}
         {!snap.offer && <div className="bar-row">
           <button className="action" onClick={() => { game.select(null); game.startWave(); }}>
             {snap.wave === 0 ? 'Start wave 1 ▶' : `Wave ${snap.wave + 1} ▶`}
@@ -145,7 +151,7 @@ export function BottomBar({ game, snap, triesLeft, onStart, onReplay, torch, her
   }
   return (
     <div className="bottom-bar" onPointerDown={(e) => e.stopPropagation()}>
-      <Tip game={game} />
+      {!guiding && <Tip game={game} />}
       {content}
     </div>
   );

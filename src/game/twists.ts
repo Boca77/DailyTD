@@ -17,6 +17,18 @@ export type Twist = {
   /** share of orcs in plate */
   plates?: number;
   dragons?: number; dragonHp?: number;
+  /** share of goblins that are cutpurses, and how much more each takes */
+  thieves?: number; theft?: number;
+  /** a dragon comes in every wave divisible by this, not only in the last */
+  dragonsEvery?: number;
+  /** health of all enemies but dragons */
+  might?: number;
+  /** kinds of heroes that may be placed, and how many at once */
+  heroes?: DefType[]; most?: number; noTraining?: boolean;
+  /** time between shots and blows */
+  haste?: number;
+  /** hearts at the start; gold for enemies */
+  hearts?: number; killGold?: number;
   /** price of one kind of hero */
   sale?: Partial<Record<DefType, number>>;
 };
@@ -34,6 +46,17 @@ const SEASONAL: Record<Season, Twist> = {
   spring: { id: 'fresh-recruits', name: 'Fresh recruits', text: 'Heroes cost less, but training them costs more.', heroCost: 0.65, upgradeCost: 1.12 },
 };
 export const TWISTS: Twist[] = [...ANY, ...Object.values(SEASONAL)];
+/** Rules for the weekly challenge, far stranger than a day's. `might` makes up for them: about as hard as a daily siege (check with scripts/balance.ts). */
+export const WEEKLY: Twist[] = [
+  { id: 'the-few', name: 'The few', text: 'Only six heroes may stand at once, but training costs half.', most: 6, upgradeCost: 0.5, might: 1.75 },
+  { id: 'dragon-season', name: 'Dragon season', text: 'A young dragon comes with every third wave, each bigger than the last.', dragonsEvery: 3, dragonHp: 0.9, might: 1.0 },
+  { id: 'bows-and-blades', name: 'Bows and blades', text: 'No magic this week. Only archers and knights fight, and few orcs wear plate.', heroes: ['archer', 'knight'], plates: 0.06, might: 0.96 },
+  { id: 'stampede', name: 'Stampede', text: 'All enemies run. Heroes shoot and strike much faster.', speed: { goblin: 1.7, orc: 1.7, cyclops: 1.7, warlord: 1.5, dragon: 1.3 }, haste: 0.62, might: 0.98 },
+  { id: 'thieves-guild', name: "Thieves' guild", text: 'Half of all goblins are cutpurses, and they take twice as much. Beaten enemies drop a quarter more.', thieves: 0.5, theft: 2, killGold: 1.25, share: { goblin: 2 }, might: 1.3 },
+  { id: 'glass-gate', name: 'Glass gate', text: 'The gate has only three hearts, but you start with far more gold.', hearts: 3, startGold: 320, might: 1.01 },
+  { id: 'giants-march', name: "Giants' march", text: 'Giants fill the later waves. They are slow, and they pay well.', share: { cyclops: 9, goblin: 0.4, orc: 0.4 }, killGold: 1.2, might: 0.88 },
+  { id: 'raw-recruits', name: 'Raw recruits', text: 'Nobody can be trained. But heroes cost much less, shoot far faster, and the dragon is young.', noTraining: true, heroCost: 0.6, haste: 0.6, dragonHp: 0.5, might: 0.28 },
+];
 export const PLAIN: Twist = { id: 'plain', name: '', text: '' };
 
 /** The twist of the n-th siege (from 1): every fifth day belongs to the season, the others rotate. */

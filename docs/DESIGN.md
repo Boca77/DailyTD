@@ -92,15 +92,21 @@ Screen changes are camera moves (pan or zoom) inside one continuous world, never
 - **Tries:** an attempt counts the moment it starts, so refreshing doesn't give a free retry.
 - Streaks and stats (days played, best ever) are also kept in `localStorage`.
 - **Chronicle** (`src/ui/Chronicle.tsx`): a calendar of past days with the best result of each, and the badges. A past day can be played again as free practice.
-- **Badges** (`src/game/badges.ts`): 15, won only in the day's own siege, kept in the browser with the date. The results show new ones, the days in a row and what comes tomorrow.
+- **Badges** (`src/game/badges.ts`): 17, won only in the day's own siege or the weekly challenge, kept in the browser with the date. The results show new ones, the days in a row and what comes tomorrow.
 - **Sharing:** the result text ends with a link to the game. The link shows `public/share.jpg` (its full address comes from Netlify's `URL` when building). `public/manifest.webmanifest` lets phones put the game on the home screen.
+
+### Weekly challenge
+
+- One siege from Monday to Sunday with a rule of its own (`WEEKLY` in `src/game/twists.ts`), such as five heroes at most, a dragon every third wave, or a castle with five hearts. Its key is `w` and the Monday's date (`w2026-12-21`).
+- Five tries for the whole week, a best score of its own and its own tab on the friends board. It does not touch the day's tries or the days in a row.
+- Each rule carries a `might` that makes enemies tougher or softer, so all of them end up about as hard as a normal day. After changing one, run `npm run balance` and look at the `careful@<rule>` rows.
 
 ### Friends board
 
 - A **group** is a random six-letter code; anyone with the code or the link (`/?group=CODE`) can join with a name. No accounts. Nothing is sent before a player joins.
 - **Same rules everywhere:** a wave runs in fixed steps of 10 ms whatever the screen or speed, and positions are rounded, so the same moves always give the same siege (`src/game/replay.ts`). Never use `Math.random`, clocks or unrounded sines in `src/game`.
 - **Cheating:** the browser sends the moves of the day's best siege, about 2 KB. The server plays them again and stores its own result; a score that is only claimed is ignored. The board cannot see how many tries someone used, because tries are kept in the browser.
-- **Storage:** Netlify Blobs, one entry per group with its members and the last 7 days. Members who have not played for 45 days are dropped. Leaving removes the player's name and scores. A player is known by a random secret in their browser, stored only as a hash.
+- **Storage:** Netlify Blobs, one entry per group with its members, the last 7 days and the last two weekly challenges. Members who have not played for 45 days are dropped. Leaving removes the player's name and scores. A player is known by a random secret in their browser, stored only as a hash.
 - **New rules in the middle of a day:** scores already stored stay; a siege played with the old rules is refused if it no longer works out.
 
 ---
@@ -145,6 +151,21 @@ Each has 3 levels, and the third is a choice between two trainings, each with it
 | Ice Wizard | Deep freeze: stops one enemy for a moment | Blizzard: slows a whole group |
 | Knight | Warden: holds a crowd behind a tall shield | Champion: sweeping blows hit everyone he holds |
 
+**Masteries:** once wave 5 is held, a fully trained hero can take one last, dear step. It follows from the training chosen before:
+
+| Training | Mastery |
+|---|---|
+| Longbow | Sharpshooter: every third arrow does triple damage, through armour and shields |
+| Twin shot | Arrow storm: four arrows at four enemies |
+| Firestorm | Wildfire: the road burns where the blast lands |
+| Hexer | Doomcaller: whoever dies cursed bursts and hurts the others around |
+| Deep freeze | Shatter: frozen enemies take much more damage |
+| Blizzard | Endless winter: every fourth shard freezes the whole group |
+| Warden | Iron wall: holds a bigger crowd and is back on his feet after 3 seconds |
+| Champion | Executioner: badly hurt enemies fall in one blow, bosses excepted |
+
+**Aim:** tapping an enemy marks it, and every hero who can reach it shoots there first. Tapping again takes the mark away.
+
 **Boiling oil:** once a wave runs, the castle can throw a pot at any stretch of road. It ignores armour and burns for a few seconds, then needs 38 seconds of battle to heat up again.
 
 **Power** (`src/game/powers.ts`): chosen once before the first wave. One use, and one more after every fifth wave held.
@@ -169,11 +190,14 @@ Dismissing refunds 70%. Exact numbers live in `src/game/config.ts`.
 |---|---|
 | Goblin | Fast, low health, comes in swarms |
 | – red hood (wave 3 on) | Sprints when hit |
+| – cutpurse with a sack (wave 4 on) | Takes gold at the gate instead of hearts; killed on the way he pays well |
+| – shaman with a staff (wave 6 on) | Heals everyone around him. Mark him |
 | Orc | Medium speed, armored, solid health |
 | – iron orc (wave 5 on) | Arrows bounce off until a mage breaks the plate |
 | – wolf orc (wave 7 on) | Everyone near it walks faster |
+| – shield orc (wave 8 on) | His shield stops arrows from the front for all close by. Magic, oil, a knight's grip or a freeze gets past it |
 | Cyclops | Slow, heavy armour (arrows barely scratch it); its club smash stuns nearby defenders |
-| – pale cyclops (wave 8 on) | Cannot be slowed or frozen |
+| – pale cyclops (wave 9 on) | Cannot be slowed or frozen |
 | **Warlord** (wave 5) | Enemies inside his circle take half damage. Slow, tough, costs 6 hearts |
 | **Boss: Dragon** (final wave) | Flies, so it ignores the road and goes straight for the keep. If it gets there, the keep falls. Its fire stuns the best-trained defender in reach. Only Archer and Ice Wizard can hit it |
 
@@ -244,8 +268,8 @@ src/
 
 - **Scale:** a hero is 52 px tall and everything else is sized against that. Doors 34, cottage 97, windmill 116, grown trees 90–125, young trees 55–70, lantern 45, fence 23, sheep 22, castle gate 47. If heroes change size, change these too. Draw new sizes; never stretch a sprite.
 - **Depth:** the sun is front-left, everywhere. Far things are smaller and veiled in the mood's `HAZE` colour in flat steps (`airAt` in `terrain.ts`), never blurred. Ground has swells and rocky ledges, which keep away from the road, defender spots and buildings. Everything standing throws a long shadow to the right (`dx`/`dy` on a shadow). Buildings show two sides: a lit front and a shaded gable, with doors and windows set back. Dark leaves along the bottom edge frame the view but never cover the road or a defender spot.
-- **Hero levels:** `src/art/heroes.ts` re-tints the original painting and adds rough cloth and fur. Each level must be obvious at game size: a new main colour at every level, a close collar at level 2, a slightly larger one and a narrow cloak at level 3. Keep the body lean and believable: worn, muted, no bulky shoulders, shiny gold, horns, wings or floating props. Archer: green scout, steel helmet and breastplate, black steel with bear fur and an oxblood cloak. Mage: purple, wine red with fur, black with raven feathers. Ice wizard: blue, navy with wolf fur, pale robe with snow fur and a navy cloak. Knight: he has no video yet, so `dressKnight` paints mail, helmet, sword and shield over the archer's body; brown cloth, then ochre, then pale with a tall shield (Warden) or rust red with a long blade (Champion). If a hero video is replaced, check the first-frame positions in `POSES`.
-- **Warband:** each walking enemy has three looks (`src/art/warband.ts`), decided when the wave is generated, so everyone sees the same ones. Four looks mean something (section 7); the others are for the eye only. The panel before each wave shows who comes and explains a trait the first time. Same rules as the heroes: worn, dull, close-fitting. The warlord is cut from the orc's video at a larger size and dressed in `warlordFrame`.
+- **Hero levels:** `src/art/heroes.ts` re-tints the original painting and adds rough cloth and fur. Each level must be obvious at game size: a new main colour at every level, a close collar at level 2, a slightly larger one and a narrow cloak at level 3. A master keeps his clothes and carries a torn pennant in his training's colour. Keep the body lean and believable: worn, muted, no bulky shoulders, shiny gold, horns, wings or floating props. Archer: green scout, steel helmet and breastplate, black steel with bear fur and an oxblood cloak. Mage: purple, wine red with fur, black with raven feathers. Ice wizard: blue, navy with wolf fur, pale robe with snow fur and a navy cloak. Knight: he has no video yet, so `dressKnight` paints mail, helmet, sword and shield over the archer's body; brown cloth, then ochre, then pale with a tall shield (Warden) or rust red with a long blade (Champion). If a hero video is replaced, check the first-frame positions in `POSES`.
+- **Warband:** each walking enemy has three to five looks (`src/art/warband.ts`), decided when the wave is generated, so everyone sees the same ones. Seven looks mean something (section 7); the others are for the eye only. The panel before each wave shows who comes and explains a trait the first time. Same rules as the heroes: worn, dull, close-fitting. The warlord is cut from the orc's video at a larger size and dressed in `warlordFrame`.
 - **Fights:** mage and ice wizard cast with frames made from their own painting (`src/art/cast.ts` leans whole rows of pixels, nothing is stretched). Blows push enemies back a few pixels, for the eye only. Each kind falls in its own way (`src/render/fall.ts`); whoever dies frozen shatters. A boss's fall runs in slow motion, and the results wait for it.
 - **Lands:** each day has a season (summer, autumn, winter, spring) and a landmark (windmill, chapel, watchtower) and a place, dealt with the stage and dressed in `src/art/lands.ts`. `PLACE_LOOKS` says how each place differs from open meadow: tints, how open the woods are, ponds, fields, cottages, rocks, and which things from `src/art/relics.ts` stand about (arches, pillars, standing stones, tents, carts, wells, scarecrows). A season swaps the greenery ramps, roofs, flowers and falling leaves; winter also settles snow on anything facing the sky. Looks only, apart from how hilly a place is. Preview with `?season=winter&landmark=chapel`.
 - **Countryside** (looks only, never the rules): the river and ponds have uneven banks, gravel, shallows and reeds; the marsh has puddles and low mist (`wet`). Turf wears through to soil (`worn`), long grass grows in swathes, not everywhere, or the road gets hard to read. Paths run from every door to the road (`tracks` in `world.ts`). Sheds, stalls, gardens, washing, boats and rock outcrops are in `src/art/homestead.ts`, hens, herons, deer and crows in `src/art/critters.ts`. The same thing should not stand twice side by side. Deer keep well away from the road, and nothing tall stands behind the castle. Mountains and hills are a layer of their own in front of the clouds.
@@ -263,7 +287,8 @@ src/
 ## 12. Sound and first steps
 
 - **Sound** (`src/audio/`): made in code from waves and noise, no files. `synth.ts` holds every sound, `music.ts` writes a tune from the day's seed (drums join during a wave), `sound.ts` plays them. Browsers allow sound only after the first tap. The same sound has a least gap between two plays, so a crowd never turns into a roar.
-- **Tips** (`src/ui/guide.ts`): nine one-line tips, each shown once at the moment it matters, then remembered in the browser. A new rule needs a new tip or a line in the wave preview.
+- **First siege** (`src/ui/FirstSiege.tsx`): a new player follows an arrow through the first wave: two heroes, start, oil. The game waits while oil is explained. A wrong tap never breaks it, `Skip` ends it, and it never comes back. The power is chosen after that wave instead of before it.
+- **Tips** (`src/ui/guide.ts`): eleven one-line tips, each shown once at the moment it matters, then remembered in the browser. A new rule needs a new tip or a line in the wave preview.
 
 ## 13. Milestones
 

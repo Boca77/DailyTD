@@ -84,6 +84,8 @@ export const SOUNDS = {
   death: { gap: 80, play: (s, t, p) => { s.tone(t, p, { f: vary(165, 0.15), to: 70, dur: 0.2, vol: 0.12, type: 'sawtooth', dull: 700 }); s.hiss(t, p, { from: 420, to: 160, dur: 0.18, vol: 0.13 }); } },
   bigDeath: { gap: 200, play: (s, t, p) => { s.tone(t, p, { f: 110, to: 38, dur: 0.7, vol: 0.3, type: 'sawtooth', dull: 420 }); s.hiss(t, p, { from: 260, to: 90, dur: 0.5, vol: 0.4, at: 0.25 }); } },
   coin: { gap: 110, play: (s, t, p) => { s.tone(t, p, { f: vary(1900, 0.03), dur: 0.07, vol: 0.022, type: 'sine' }); s.tone(t, p, { f: vary(2530, 0.03), dur: 0.11, vol: 0.02, type: 'sine', at: 0.045 }); } },
+  heal: { gap: 700, play: (s, t, p) => { for (const [f, at] of [[196, 0], [233, 0.12], [294, 0.24]]) s.tone(t, p, { f, dur: 0.7, vol: 0.045, type: 'sine', at, attack: 0.08 }); s.hiss(t, p, { from: 1400, to: 700, dur: 0.6, vol: 0.05, attack: 0.15 }); } },
+  steal: { gap: 200, play: (s, t, p) => { for (let k = 0; k < 6; k++) s.tone(t, p, { f: vary(1700, 0.2), dur: 0.08, vol: 0.03, type: 'sine', at: k * 0.05 }); s.tone(t, p, { f: 240, to: 120, dur: 0.3, vol: 0.14, at: 0.12 }); } },
   smash: { gap: 200, play: (s, t, p) => { s.tone(t, p, { f: 90, to: 34, dur: 0.4, vol: 0.4, type: 'sine' }); s.hiss(t, p, { from: 500, to: 120, dur: 0.34, vol: 0.3 }); } },
   oil: { gap: 300, play: (s, t, p) => { s.hiss(t, p, { from: 300, to: 1800, dur: 0.9, vol: 0.34, q: 0.6, attack: 0.05 }); for (let k = 0; k < 14; k++) s.hiss(t, p, { from: 2000 + Math.random() * 2500, dur: 0.025, vol: 0.1, at: 0.3 + Math.random() * 2.4 }); } },
   keep: { gap: 250, play: (s, t) => { s.tone(t, 0, { f: 78, to: 40, dur: 0.5, vol: 0.4, type: 'sine' }); s.hiss(t, 0, { from: 700, to: 200, dur: 0.3, vol: 0.24 }); s.metal(t, 0, 294, 1.3, 0.09); } },

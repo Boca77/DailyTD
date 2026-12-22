@@ -4,16 +4,16 @@ import { spawn } from 'node:child_process';
 import { availableParallelism } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { rng } from '../src/art/pixel';
-import { DEFENDERS, ENEMIES, HEROIC, PLATE_ARMOR, WAVE_COUNT, type DefLevel, type DefType } from '../src/game/config';
+import { DEFENDERS, ENEMIES, HEROIC, PLATE_ARMOR, WAVE_COUNT, type DefLevel, type DefType, type Level } from '../src/game/config';
 import { Game } from '../src/game/game';
 import { POWERS, POWER_IDS, type PowerId } from '../src/game/powers';
 import type { Boon } from '../src/game/boons';
 import { LAUNCH_DATE, seedFromKey } from '../src/game/daily';
 import { CASTLES, FEATURES, PLACES, SEATS, SHAPES, dailyStage, findTwist, withParts, type Feature, type Place, type Shape, type Stage } from '../src/game/stage';
-import { PLAIN, TWISTS } from '../src/game/twists';
+import { PLAIN, TWISTS, WEEKLY } from '../src/game/twists';
 
-/** `heroic`: plays the heroic siege. `cards`: picks rewards by worth, else at random. `slip`: how far a bot misjudges a purchase. `only`: heroes it uses. `blind`: places at random, ignores the wave. `dragon: false`: never prepares for it. */
-type Bot = { slip: number; oil: boolean; only?: DefType[]; blind?: boolean; dragon?: boolean; cards?: 'random' | 'gold'; heroic?: boolean };
+/** `basic`: never buys a mastery nor marks anyone. `heroic`: plays the heroic siege. `cards`: picks rewards by worth, else at random. `slip`: how far a bot misjudges a purchase. `only`: heroes it uses. `blind`: places at random, ignores the wave. `dragon: false`: never prepares for it. */
+type Bot = { slip: number; oil: boolean; only?: DefType[]; blind?: boolean; dragon?: boolean; cards?: 'random' | 'gold'; heroic?: boolean; basic?: boolean };
 const BOTS: Record<string, Bot> = {
   expert: { slip: 0.05, oil: true },
   careful: { slip: 0.6, oil: true },
@@ -27,6 +27,7 @@ const BOTS: Record<string, Bot> = {
   'no knight': { slip: 0.6, oil: true, only: ['archer', 'mage', 'icewizard'] },
   'random cards': { slip: 0.6, oil: true, cards: 'random' },
   'only gold cards': { slip: 0.6, oil: true, cards: 'gold' },
+  'no masters': { slip: 0.6, oil: true, basic: true },
   'expert, heroic': { slip: 0.05, oil: true, heroic: true },
   'careful, heroic': { slip: 0.6, oil: true, heroic: true },
   random: { slip: 0, oil: false, blind: true },
@@ -50,7 +51,7 @@ function play(siege: number, bot: Bot, roll: number, forced?: string) {
   // each day another power, unless one is asked for
   const power = forced === 'no power' || bot.blind ? null : forced && forced in POWERS ? (forced as PowerId) : POWER_IDS[siege % 3];
   if (power) g.pickPower(power);
-  const types = bot.only ?? (Object.keys(DEFENDERS) as DefType[]);
+  const types = (bot.only ?? (Object.keys(DEFENDERS) as DefType[])).filter((t) => g.allows(t));
   const step = 6, road = g.layout.path.filter((_, i) => i % step === 0), lanes = g.layout.lanes.map((l) => l.path.filter((_, i) => i % step === 0)), { flyFrom: f, gate } = g.layout;
   const line = Array.from({ length: 80 }, (_, k) => ({ x: f.x + ((gate.x - f.x) * k) / 80, y: f.y + ((gate.y - f.y) * k) / 80 }));
   const flyStep = Math.hypot(gate.x - f.x, gate.y - f.y) / 80;
@@ -71,7 +72,7 @@ function play(siege: number, bot: Bot, roll: number, forced?: string) {
     for (let w = g.wave; w < Math.min(g.waveCount, g.wave + 2); w++) {
       const walkers = g.waves[w].spawns.filter((s) => !ENEMIES[s.type].flying), melee = walkers.reduce((a, s) => a + ENEMIES[s.type].melee, 0) / Math.max(1, walkers.length);
       const holds = Math.min(3, 1 + walkers.length / 12), time = Math.min(10, lv.hp! / (melee * Math.min(lv.block!, walkers.length))) * holds;
-      v += time * (guns * 0.55 + ((lv.dmg * 1000) / lv.cooldown) * 0.8 * (lv.sweep ? 2 : 1));
+      v += time * (guns * 0.55 + ((lv.dmg * 1000) / lv.cooldown) * 0.8 * (lv.sweep ? 2 : 1) * (lv.execute ? 1.3 : 1)) * (lv.restMs ? 1.25 : 1);
     }
     return v * (second ? 0.8 : 8); // one good knight pays off early, more of them take spots from the shooters
   };
@@ -82,6 +83,7 @@ function play(siege: number, bot: Bot, roll: number, forced?: string) {
     if (type === 'knight') return holdWorth(lv, spot);
     const covers = lanes.map((l) => reach(l, spot, lv.range));
     const slowed = (p: { x: number; y: number }) => g.defenders.some((d) => d.type === 'icewizard' && Math.hypot(d.x - p.x, d.y - p.y) < g.stats(d).range);
+    const shots = (lv.heavy ? 1 + 2 / lv.heavy : 1) * (lv.burst ? 1.15 : 1), ice = 1 + ((lv.brittle ?? 1) - 1) * 0.6 + (lv.deepEvery ? 0.45 : 0);
     const free = covers.map((c) => 1 - 0.6 * (c.filter(slowed).length / Math.max(1, c.length)));
     const guns = g.defenders.reduce((a, d) => a + (d.type === 'icewizard' ? 0 : (g.stats(d).dmg * 1000) / g.stats(d).cooldown), 0);
     for (let w = g.wave; w < Math.min(g.waveCount, g.wave + 2); w++) {
@@ -92,11 +94,11 @@ function play(siege: number, bot: Bot, roll: number, forced?: string) {
         const lane = g.laneOf(w, n, s.type), len = covers[lane].length * step;
         const armor = DEFENDERS[type].magic ? 0 : (s.trait === 'plate' ? PLATE_ARMOR : e.armor) * (1 - (lv.pierce ?? 0));
         const near = lv.splash ? 1 + (crowd - 1) * (lv.splash / 20) : 1;
-        const hit = Math.min(e.hp, Math.max(0.4, lv.dmg - armor)) * near * (lv.arrows ?? 1);
+        const hit = (Math.min(e.hp, Math.max(0.4, lv.dmg - armor)) * near + (lv.burn ?? 0) * ((lv.burnMs ?? 0) / 1000) * crowd * 0.5) * Math.min(lv.arrows ?? 1, 1 + g.waves[w].spawns.length / 8) * shots;
         const time = len / e.speed;
         let gain = (hit * 1000 * time) / lv.cooldown;
         if (DEFENDERS[type].magic && s.trait === 'plate') gain += 14; // opens it up for the others
-        if (lv.slow && s.trait !== 'calm') gain += guns * time * 0.16 * (lv.slow / (1 - lv.slow)) * (lv.splash ? 1.5 : 1) * (lv.freezeMs ? 1.2 : 1) * free[lane];
+        if (lv.slow && s.trait !== 'calm') gain += guns * time * 0.16 * (lv.slow / (1 - lv.slow)) * (lv.splash ? 1.5 : 1) * (lv.freezeMs ? 1.2 : 1) * ice * free[lane];
         if (lv.curseMs) gain += guns * time * 0.12;
         // goblins matter less than what breaks through
         v += gain * (s.type === 'goblin' ? 0.7 : 1);
@@ -106,13 +108,18 @@ function play(siege: number, bot: Bot, roll: number, forced?: string) {
   };
   /** Damage a hero does to one dragon flying past. */
   const airWorth = (type: DefType, lv: DefLevel, spot: { x: number; y: number }): number =>
-    DEFENDERS[type].hitsAir ? (Math.max(0.4, lv.dmg - ENEMIES.dragon.armor * (1 - (lv.pierce ?? 0))) * (lv.arrows ?? 1) * 1000 * reach(line, spot, lv.range).length * flyStep) / ENEMIES.dragon.speed / lv.cooldown : 0;
+    DEFENDERS[type].hitsAir ? (Math.max(0.4, lv.dmg - ENEMIES.dragon.armor * (1 - (lv.pierce ?? 0))) * (lv.arrows ? 1 + (lv.arrows - 1) : 1) * (lv.heavy ? 1 + 2 / lv.heavy : 1) * 1000 * reach(line, spot, lv.range).length * flyStep) / ENEMIES.dragon.speed / lv.cooldown : 0;
   // the dragon is known from the start: be ready for it step by step from the fifth wave on
   const dragonNeed = ENEMIES.dragon.hp * (twist.dragons ?? 1) * (twist.dragonHp ?? 1) * 1.45;
-  const airShort = () => dragonNeed * Math.min(1, Math.max(0, (g.wave - 3) / 6)) - g.defenders.reduce((a, d) => a + airWorth(d.type, g.stats(d), d), 0);
+  const soonDragon = () => { // where dragons come all the time, the next one counts
+    if (!twist.dragonsEvery) return 0;
+    const w = Math.ceil((g.wave + 1) / twist.dragonsEvery) * twist.dragonsEvery;
+    return dragonNeed * Math.min(1, (w / WAVE_COUNT) ** 2) * (w - g.wave > 2 ? 0.5 : 1);
+  };
+  const airShort = () => Math.max(soonDragon(), dragonNeed * Math.min(1, Math.max(0, (g.wave - 3) / 6))) - g.defenders.reduce((a, d) => a + airWorth(d.type, g.stats(d), d), 0);
   const buy = () => {
     for (let guard = 0; guard < 60; guard++) {
-      const free = g.layout.spots.map((_, i) => i).filter((i) => !g.defenderAt(i));
+      const free = g.room > 0 ? g.layout.spots.map((_, i) => i).filter((i) => !g.defenderAt(i)) : [];
       const deals: { score: number; cost: number; go: () => void }[] = [];
       const value = !bot.blind && bot.dragon !== false && types.some((t) => DEFENDERS[t].hitsAir) && airShort() > 0 ? airWorth : worth;
       const luck = () => Math.exp((r() - 0.5) * 2 * bot.slip);
@@ -120,9 +127,9 @@ function play(siege: number, bot: Bot, roll: number, forced?: string) {
       for (const d of g.defenders) {
         if (d.leaves) continue;
         const cost = g.upgradeCost(d);
-        if (cost === null) continue;
+        if (cost === null || (d.level > 1 && (bot.basic || !g.masteryOpen || cost > g.gold))) continue; // nobody stands still to save up for a mastery
         const now = value(d.type, g.stats(d), d);
-        for (const p of d.level === 1 ? ([0, 1] as const) : ([0] as const)) deals.push({ cost, score: bot.blind ? r() : ((value(d.type, g.statsAt(d.type, (d.level + 1) as 1 | 2, p, d.spot), d) - now) / cost) * luck(), go: () => g.upgrade(d.spot, p) });
+        for (const p of d.level === 1 ? ([0, 1] as const) : ([0] as const)) deals.push({ cost, score: bot.blind ? r() : ((value(d.type, g.statsAt(d.type, (d.level + 1) as Level, d.level > 1 ? d.path : p, d.spot), d) - now) / cost) * luck(), go: () => g.upgrade(d.spot, p) });
       }
       const best = deals.sort((a, b) => b.score - a.score)[0];
       if (!best || best.cost > g.gold) return; // saves up for what it wants most
@@ -153,6 +160,8 @@ function play(siege: number, bot: Bot, roll: number, forced?: string) {
     lost[wave] += Math.max(0, hp - g.hp); hp = g.hp;
     if (g.phase !== 'wave' || ++tick % 25) continue;
     if (tick % 100 === 0) buy();
+    // healers first, whoever is about to get through before them
+    if (!bot.basic && !bot.blind && bot.slip < 1 && !g.focus) { const s = g.enemies.find((e) => e.trait === 'shaman' && e.s > 40); if (s) g.mark(s.id); }
     if (bot.oil && g.oilCd <= 0) { // where it catches the most, once it catches enough
       let at = null as { x: number; y: number } | null, most = g.enemies.some((e) => !e.flying && g.left(e) < 140) ? 8 : 45;
       for (const p of road) { const v = g.enemies.filter((e) => !e.flying && Math.hypot(e.x - p.x, e.y - p.y) < 28).reduce((a, e) => a + Math.min(e.hp, 25), 0); if (v > most) { most = v; at = p; } }
@@ -166,7 +175,7 @@ function play(siege: number, bot: Bot, roll: number, forced?: string) {
       if (near >= Math.min(g.hp, 8) || (late && most > 150)) g.usePower(at.x, at.y);
     }
   }
-  return { won: g.result!.won, hp: g.result!.hp, wave: g.result!.wave, lost, twist: twist.id, cards, heroes: g.defenders.map((d) => `${d.type}${d.level === 2 ? `/${DEFENDERS[d.type].paths[d.path].name}` : ''}`) };
+  return { won: g.result!.won, hp: g.result!.hp, wave: g.result!.wave, lost, twist: twist.id, cards, heroes: g.defenders.map((d) => `${d.type}${d.level > 1 ? `/${DEFENDERS[d.type].paths[d.path].name}${d.level > 2 ? '*' : ''}` : ''}`) };
 }
 
 const self = fileURLToPath(import.meta.url), args = process.argv.slice(2);
@@ -178,7 +187,7 @@ if (args[0] === '--part') {
   const days = Number(args[0] ?? 24), tries = Number(args[1] ?? 1), size = Math.max(12, Math.ceil(days / 4)), FIRST = 8;
   // the last rows play every twist, road, feature, place and castle on the same days, so that they compare fairly
   const only = args[2]?.split(',');
-  const ROWS = [...Object.keys(BOTS), ...[...[PLAIN, ...TWISTS].map((t) => t.id), ...Object.keys(SHAPES), ...Object.keys(FEATURES), ...Object.keys(PLACES), ...Object.keys(CASTLES), 'no power', ...POWER_IDS].map((p) => `careful@${p}`)].filter((r) => !only || only.some((q) => r.startsWith(q)));
+  const ROWS = [...Object.keys(BOTS), ...[...[PLAIN, ...TWISTS, ...WEEKLY].map((t) => t.id), ...Object.keys(SHAPES), ...Object.keys(FEATURES), ...Object.keys(PLACES), ...Object.keys(CASTLES), 'no power', ...POWER_IDS].map((p) => `careful@${p}`)].filter((r) => !only || only.some((q) => r.startsWith(q)));
   const jobs = ROWS.flatMap((name) => Array.from({ length: Math.ceil(days / size) }, (_, k) => ({ name, from: FIRST + k * size, to: FIRST + Math.min(days, (k + 1) * size) })));
   const got: Record<string, ReturnType<typeof play>[]> = {};
   const next = async (): Promise<void> => {

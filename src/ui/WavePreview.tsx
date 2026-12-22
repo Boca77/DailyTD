@@ -14,7 +14,7 @@ export function WavePreview({ game, wave, version }: { game: Game; wave: number;
     const before = new Set(game.waves.slice(0, wave).flatMap((w) => w.spawns.map((s) => s.trait)));
     const news = groups.flatMap((g) => (g.trait && !before.has(g.trait) ? [TRAITS[g.trait]] : [])).map((s) => ({ name: s.name, text: s.text }));
     if (wave === WARLORD_WAVE - 1) news.unshift({ name: ENEMIES.warlord.name, text: 'Enemies inside his circle take half damage. Bring him down first.' });
-    if (wave === WARLORD_WAVE) news.unshift({ name: `Dragon in wave ${WAVE_COUNT}`, text: 'Only archers and ice wizards can reach it. If it gets through, the keep falls.' });
+    if (wave === WARLORD_WAVE && !game.twist.dragonsEvery) news.unshift({ name: `Dragon in wave ${WAVE_COUNT}`, text: 'Only archers and ice wizards can reach it. If it gets through, the keep falls.' });
     return { groups, news };
     // a chosen reward can change the wave
   }, [game, wave, version]);

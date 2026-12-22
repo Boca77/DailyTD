@@ -176,6 +176,33 @@ button { font-family: inherit; }
 }
 .tip button { flex: none; width: 36px; height: 36px; font-size: 12px; color: #302723; background: none; border: 0; cursor: pointer; }
 .tip button:focus-visible { outline: 2px solid #942d24; }
+/* the first siege, explained step by step */
+.guide {
+  position: absolute;
+  z-index: 7;
+  left: 50%;
+  top: 104px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: min(330px, 92vw);
+  padding: 8px 6px 8px 14px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #302723;
+  background: var(--parch);
+  border: 2px solid var(--ink);
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 2px var(--parch-dark), 0 4px 0 var(--ink);
+}
+.guide span { flex: 1; }
+.guide button { flex: none; min-width: 48px; min-height: 40px; font: inherit; font-size: 10px; text-transform: uppercase; color: #7e4a24; background: none; border: 0; cursor: pointer; }
+.guide button:focus-visible { outline: 2px solid #942d24; }
+.guide-arrow { position: absolute; z-index: 8; left: 0; top: 0; pointer-events: none; visibility: hidden; }
+.guide-arrow svg { display: block; margin: -56px 0 0 -19px; animation: guide-bob 0.7s ease-in-out infinite alternate; }
+@keyframes guide-bob { to { transform: translateY(-9px); } }
+@media (prefers-reduced-motion: reduce) { .guide-arrow svg { animation: none; } }
 .bar-hint { animation: pulse 1s infinite alternate; }
 .bar-note { font-size: 11px; padding: 10px 16px; }
 
@@ -308,6 +335,9 @@ button { font-family: inherit; }
 .menu-cost { font-size: 12px; color: #7e4a24; font-weight: 700; }
 .menu-cost::before { content: '● '; color: #c8903a; }
 .menu-cost.plus { color: #4e5528; }
+/* a mastery stands out from the plain steps */
+.menu-row.master { background: #ead29c; box-shadow: inset 0 0 0 2px #a8743a; }
+.menu-row.master .menu-name { color: #942d24; }
 .menu-row.sell { background: #cdb38b; }
 .menu-row.still { cursor: default; }
 
@@ -349,6 +379,11 @@ button { font-family: inherit; }
 .notice-text { font-size: 10px; line-height: 1.5; margin: 10px 0 12px; }
 .notice-twist { font-size: 9px; line-height: 1.5; margin: 0 0 12px; padding: 7px 8px; background: rgba(148, 45, 36, 0.1); border: 1px dashed var(--parch-dark); }
 .notice-twist span, .notice-twist b { display: block; font-weight: 400; font-size: 11px; color: #942d24; }
+.notice-week { display: block; width: 100%; margin-top: 12px; padding: 8px 10px; font: inherit; font-size: 9px; line-height: 1.5; text-align: center; color: #302723; background: rgba(63, 90, 108, 0.14); border: 2px solid #5d7484; border-radius: 3px; cursor: pointer; }
+.notice-week:hover { background: rgba(63, 90, 108, 0.24); }
+.notice-week:focus-visible { outline: 2px solid #942d24; }
+.notice-week span { display: block; font-size: 8px; letter-spacing: 0.15em; text-transform: uppercase; color: #3f5a6c; }
+.notice-week b { display: block; font-weight: 400; font-size: 12px; color: #942d24; }
 .notice-stats { display: flex; justify-content: space-around; font-size: 8px; text-transform: uppercase; letter-spacing: 0.1em; }
 .notice-stats span { display: block; font-size: 16px; color: #7e4a24; }
 
@@ -550,7 +585,10 @@ button { font-family: inherit; }
   .notice-text { font-size: 13px; }
   .notice-weather { font-size: 11px; }
   .tip { font-size: 12px; max-width: 420px; }
-  .notice-twist { font-size: 12px; }
+  .notice-twist, .notice-week { font-size: 12px; }
+  .notice-week span { font-size: 10px; }
+  .notice-week b { font-size: 15px; }
+  .guide { width: 440px; font-size: 14px; top: 120px; }
   .notice-twist span, .notice-twist b { font-size: 14px; }
   .notice-name { font-size: 17px; }
   .notice-shuffle button { font-size: 12px; }
@@ -589,4 +627,5 @@ button { font-family: inherit; }
   .notice { width: min(460px, 60vw); padding: 12px 18px; max-height: calc(100vh - 12px); overflow-y: auto; }
   .notice-text, .notice-twist, .notice-shuffle, .notice-name { margin-top: 6px; }
   .notice-twist { padding: 6px 8px; }
+  .guide { left: 8px; top: 64px; transform: none; width: 260px; }
 }
