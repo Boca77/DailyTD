@@ -11,8 +11,9 @@ import { MILL_HUB, SAIL_C, SAIL_FRAMES, sails } from '../art/props';
 import { CASTLE, castle, prepareCastle } from '../art/scenery';
 import { OIL, PACK } from '../game/config';
 import { ATTACK_MS, FLY_Z, type Defender, type Effect, type Enemy, type Game, type Shot } from '../game/game';
-import { WORLD_H, roadDistance, type Pt } from '../game/layout';
+import { roadDistance, type Pt } from '../game/layout';
 import { Fx } from './fx';
+import { Relief } from './relief';
 import { Life, buildLifeArt, type LifeArt } from './life';
 import { paintCloud, paintCloudShadow, paintSky, type Mood } from './sky';
 import { Anim, drawAnim, pixelEllipse, rotations, toImage, warm, type GlowQueue, type Img, type LightQueue } from './spriteCache';
@@ -81,6 +82,7 @@ export class KingdomScene {
   private vignetteImg!: Img;
   private world!: World;
   private life!: Life;
+  private relief!: Relief;
   private fx = new Fx();
   private groundTop = 0;
   private gate: Pt = { x: 0, y: 0 };
@@ -178,9 +180,16 @@ export class KingdomScene {
 
   // ------------------------------------------------------------------ layout
 
-  private at(p: Pt): Pt {
+  /** Where a point of the map would be if the land were level. */
+  private flat(p: Pt): Pt {
     const v = toView(this.cam.orientation, p);
     return { x: v.x + this.cam.ox, y: v.y + this.cam.oy };
+  }
+
+  /** Where a point of the ground is seen, up on its hill or down in its hollow. */
+  private at(p: Pt): Pt {
+    const v = this.flat(p);
+    return { x: v.x, y: v.y - this.relief.lift(v.x, v.y) };
   }
 
   private *relayout(): Generator<void, void> {
@@ -192,14 +201,20 @@ export class KingdomScene {
     this.cam = fitCamera(L, this.cssW, this.cssH);
     const { W, H, scale } = this.cam;
 
-    this.gate = this.at(L.gate);
-    this.spots = L.spots.map((p) => this.at(p));
-    const road = L.road.map((p) => this.at(p)).filter((p) => p.x > -60 && p.x < W + 60 && p.y > -60 && p.y < H + 60);
-    this.groundTop = Math.round(Math.max(24, Math.min(
-      this.gate.y - 74, ...this.spots.map((p) => p.y - 20), ...road.map((p) => p.y - 26),
-    )));
+    this.gate = this.flat(L.gate);
+    const near = (p: Pt) => p.x > -60 && p.x < W + 60 && p.y > -60 && p.y < H + 100;
+    const level = L.road.map((p) => this.flat(p)).filter(near), hills = L.hills.map((q) => ({ ...this.flat(q), r: q.r, h: q.h }));
+    const tops = [...L.spots.map((p) => this.flat(p).y - 20), ...level.map((p) => p.y - 26)];
+    this.groundTop = Math.round(Math.max(24, Math.min(this.gate.y - 74, ...tops)));
     const groundTop = this.groundTop;
-    const dist = roadDistance(W, H, road, 60);
+    this.relief = new Relief(hills, W, H, groundTop, this.gate);
+    this.spots = L.spots.map((p) => { const q = this.at(p); return { x: q.x, y: Math.round(q.y) }; });
+    const road = L.road.map((p) => this.at(p)).filter(near);
+    // distances are measured on the level map, then looked up for the ground each pixel shows
+    const tall = H + this.relief.top + 8, flatDist = roadDistance(W, tall, level, 60);
+    yield;
+    const under = yield* this.relief.seen(), dist = new Float32Array(W * H);
+    for (let i = 0; i < dist.length; i++) dist[i] = flatDist[Math.max(0, Math.min(tall - 1, Math.round(under[i]))) * W + (i % W)];
     yield;
     const distAt = (x: number, y: number) => dist[Math.max(0, Math.min(H - 1, Math.floor(y))) * W + Math.max(0, Math.min(W - 1, Math.floor(x)))];
     const hudW = 112 / scale, hudH = 66 / scale;
@@ -209,13 +224,13 @@ export class KingdomScene {
       { x: 0, y: 0, w: hudW, h: hudH }, { x: W - hudW, y: 0, w: hudW, h: hudH },
       { x: wide ? W - barW : (W - barW) / 2, y: H - barH, w: barW, h: barH },
     ];
-    this.world = plantWorld({ seed: L.seed, W, H, groundTop, haze: HAZE[this.mood], gate: this.gate, spots: this.spots, road, roadHalf: ROAD_HALF, distAt, avoid, panel: { x: W / 2 - 104 / scale, y: 0, w: 208 / scale, h: 80 / scale } }, this.art.scenery);
+    this.world = plantWorld({ seed: L.seed, W, H, groundTop, haze: HAZE[this.mood], gate: this.gate, spots: this.spots, road, roadHalf: ROAD_HALF, distAt, slopeAt: (x, y) => { const g = this.relief; return Math.hypot(g.lift(x + 6, y) - g.lift(x - 6, y), g.lift(x, y + 6) - g.lift(x, y - 6)) / 12; }, avoid, panel: { x: W / 2 - 104 / scale, y: 0, w: 208 / scale, h: 80 / scale } }, this.art.scenery);
     yield;
     const { ponds, meadows, shadows } = this.world;
     this.life = new Life(this.art.life, this.world, W, H, groundTop, this.mood, this.land, L.seed, (x, y) => distAt(x, y) > ROAD_HALF + 8 && pondAt(ponds, x, y, 0) > 1.4);
 
     const ground = [...shadows, { x: this.gate.x + 8, y: this.gate.y - 14, rx: 112, ry: 12 }];
-    this.terrainImg = canvasFrom(yield* paintTerrain({ W, H, seed: L.seed, groundTop, road, roadHalf: ROAD_HALF, spots: this.spots, gate: this.gate, ponds, meadows, shadows: ground, flat: this.world.flat, haze: HAZE[this.mood], land: this.land }, dist));
+    this.terrainImg = canvasFrom(yield* paintTerrain({ W, H, seed: L.seed, groundTop, road, roadHalf: ROAD_HALF, spots: this.spots, gate: this.gate, ponds, meadows, shadows: ground, flat: this.world.flat, haze: HAZE[this.mood], land: this.land, relief: this.relief, under }, dist));
     yield;
     this.skyImg = paintSky(W, groundTop + 6, this.mood, L.seed, this.land);
     yield;
@@ -361,8 +376,12 @@ export class KingdomScene {
 
   /** On-screen position of a shot. It leaves from the hand or bow, not the middle of the body. */
   private shotAt(s: Shot): Pt & { heading: number } {
-    const p = this.at(s), to = this.at({ x: s.tx, y: s.ty });
+    const p = this.flat(s), to = this.flat({ x: s.tx, y: s.ty });
     const left = Math.min(1, Math.hypot(s.tx - s.x, s.ty - s.y, s.tz - s.z) / (s.d0 || 1));
+    // it flies straight from one height to the other, whatever the ground does in between
+    const k = 1 / Math.max(0.05, left), g = this.relief, end = s.kind !== 'fireball' && s.tz > 60 ? 0 : g.lift(to.x, to.y);
+    const start = s.kind === 'fireball' || s.kind === 'pot' ? 0 : g.lift(to.x + (p.x - to.x) * k, to.y + (p.y - to.y) * k);
+    p.y -= end + (start - end) * left; to.y -= end;
     const reach = s.kind === 'fireball' ? 46 : s.kind === 'pot' ? 0 : 16;
     const side = to.x < p.x ? -1 : 1;
     // a thrown pot flies in a high curve
@@ -404,7 +423,7 @@ export class KingdomScene {
     }
     // walkers kick up dust, chilled ones shed snow, cursed ones trail purple smoke
     if (g.phase === 'wave') for (const e of g.enemies) {
-      if (e.flying) { if (Math.random() < 0.12) { const p = this.at(e); fx.add(p.x + (Math.random() - 0.5) * 40, p.y - FLY_Z, 0, 16, 800, ['#ffc040', '#e04828', '#a02428'], { lit: true }); } continue; }
+      if (e.flying) { if (Math.random() < 0.12) { const p = this.flat(e); fx.add(p.x + (Math.random() - 0.5) * 40, p.y - FLY_Z, 0, 16, 800, ['#ffc040', '#e04828', '#a02428'], { lit: true }); } continue; }
       if (g.time < e.curseUntil && Math.random() < 0.2) { const p = this.at(e); fx.add(p.x + (Math.random() - 0.5) * 14, p.y - 8 - Math.random() * 22, 0, -12, 560, ['#b487cf', '#7d4aa0', '#432858'], { lit: true, size: 2 }); }
       if (g.time < e.sprintUntil && Math.random() < 0.35) { const p = this.at(e); fx.add(p.x, p.y, 0, -5, 420, ['#e4d6b4', '#b8a484'], { size: 3, fade: true }); }
       const heavy = e.type === 'cyclops' ? 0.22 : e.type === 'orc' ? 0.1 : 0.06;
@@ -414,7 +433,7 @@ export class KingdomScene {
   }
 
   private spark(e: Effect): void {
-    const { fx } = this, p = this.at(e), y = p.y - e.z;
+    const { fx } = this, p = e.z >= 50 ? this.flat(e) : this.at(e), y = p.y - e.z; // the dragon keeps its own height
     if (e.kind === 'hit') {
       if (e.color === '#f0a8ff') { fx.burst(p.x, y, 22, 62, 460, ['#ffffff', '#f0a8ff', '#c070f0', '#5a2ea0'], { lit: true, size: 2 }); }
       else if (e.color === '#9ce4f8') fx.burst(p.x, y, 12, 46, 420, ['#ffffff', '#9ce4f8', '#60bce8'], { lit: true, g: 90 });
@@ -483,7 +502,7 @@ export class KingdomScene {
       stands.push({ y: p.y, draw: () => this.drawEnemy(e, p, t, glows, lights) });
     }
     for (const fx of g.effects) if (fx.kind === 'death' && fx.enemy) {
-      const p = this.at(fx);
+      const p = fx.enemy === 'dragon' ? this.flat(fx) : this.at(fx);
       stands.push({ y: p.y, draw: () => this.drawCorpse(fx, p) });
     }
     for (const f of g.fires) for (let i = 0; i < 13; i++) {
@@ -496,7 +515,7 @@ export class KingdomScene {
 
     for (const e of g.enemies) {
       if (!e.flying) continue;
-      const p = this.at(e);
+      const p = this.flat(e);
       this.drawEnemy(e, { x: p.x, y: p.y - this.hover(t) }, t, glows, lights);
     }
     for (const s of g.shots) this.drawShot(s, t, glows, lights);
@@ -515,7 +534,7 @@ export class KingdomScene {
     this.lighting(t, glows, lights);
     // health bars go above every body and stay bright at night, so a crowd is readable
     for (const e of g.enemies) {
-      const p = this.at(e);
+      const p = e.flying ? this.flat(e) : this.at(e);
       this.drawHealth(e, e.flying ? { x: p.x, y: p.y - this.hover(t) } : p);
     }
     this.fx.draw(c, true);
@@ -560,9 +579,11 @@ export class KingdomScene {
     }
   }
 
+  /** Point of the enemies' path nearest to a view point, or null if that is well off the road. */
   private roadAt(v: Pt): Pt | null {
-    const { ox, oy, orientation } = this.cam, x = v.x - ox, y = v.y - oy;
-    return orientation === 'tall' ? this.game.onRoad(x, y) : this.game.onRoad(y, WORLD_H - x);
+    let best: Pt | null = null, d = 44;
+    this.game.layout.path.forEach((q, i) => { if (i % 3) return; const p = this.at(q), k = Math.hypot(p.x - v.x, p.y - v.y); if (k < d) { d = k; best = q; } });
+    return best;
   }
 
   /** Map position of the road under a client point, or null if there is none near. */

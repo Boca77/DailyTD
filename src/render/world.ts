@@ -134,6 +134,8 @@ export type Site = {
   seed: number; W: number; H: number; groundTop: number; haze: string;
   gate: Pt; spots: Pt[]; road: Pt[]; roadHalf: number;
   distAt: (x: number, y: number) => number;
+  /** steepness of the ground, 0 = level */
+  slopeAt: (x: number, y: number) => number;
   /** HUD areas to keep buildings out of */
   avoid: Rect[];
   /** the wave panel at the top; buildings keep out of it while there is room elsewhere */
@@ -172,7 +174,8 @@ export function plantWorld(s: Site, art: Scenery): World {
       if (p.y < tall || hits(b, castleBox) || (loose ? feet : bodies).some((q) => hits(b, q)) || taken.some((q) => hits(b, q)) || (loose ? s.avoid : [...s.avoid, s.panel]).some((q) => hits(b, q)) || !roadClear(b, 5)) continue;
       const cut = Math.max(0, w / 2 - p.x, p.x + w / 2 - W);
       const behind = loose ? bodies.filter((q) => hits(b, q)).length * 40 : 0;
-      const score = want(p) - behind + r() * 20 - cut * 1.5 - (near ? Math.hypot(p.x - near.x, (p.y - near.y) * 1.4) * 0.5 : 0);
+      const steep = Math.max(...[-0.4, 0, 0.4].map((k) => s.slopeAt(p.x + w * k, p.y - 6))); // people build on level ground, and water lies flat
+      const score = want(p) - behind - steep * 260 + r() * 20 - cut * 1.5 - (near ? Math.hypot(p.x - near.x, (p.y - near.y) * 1.4) * 0.5 : 0);
       if (score > bestScore) { bestScore = score; best = p; }
     }
     if (best) taken.push({ x: best.x - w / 2 - 3, y: best.y - h * 0.8, w: w + 6, h: h * 0.8 + 6 });

@@ -14,7 +14,7 @@ const THEMES: Record<string, Record<Walker, number>> = {
   giants: { goblin: 0.8, orc: 0.4, cyclops: 1.6 },
 };
 /** Strength of a wave, in enemy costs. */
-const budgetOf = (w: number) => 17 + w * 13 + w * w * 3.35;
+const budgetOf = (w: number) => 17 + w * 12.5 + w * w * 3.2;
 
 /** Seeded wave list. Each wave spends a growing budget on enemies. */
 export function generateWaves(seed: number, twist: Twist = PLAIN): Wave[] {

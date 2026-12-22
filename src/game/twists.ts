@@ -30,7 +30,7 @@ const ANY: Twist[] = [
 const SEASONAL: Record<Season, Twist> = {
   summer: { id: 'dry-heat', name: 'Dry heat', text: 'Boiling oil burns longer, but ice melts sooner.', oilMs: 1.7, slowMs: 0.7 },
   autumn: { id: 'thick-fog', name: 'Thick fog', text: 'Heroes see less far, but cost less.', range: 0.95, heroCost: 0.75 },
-  winter: { id: 'hard-frost', name: 'Hard frost', text: 'Ice slows for longer, but the waves are larger.', slowMs: 1.5, budget: 1.08 },
+  winter: { id: 'hard-frost', name: 'Hard frost', text: 'Ice slows for longer, but the waves are larger.', slowMs: 1.5, budget: 1.03 },
   spring: { id: 'fresh-recruits', name: 'Fresh recruits', text: 'Heroes cost less, but training them costs more.', heroCost: 0.7, upgradeCost: 1.15 },
 };
 export const TWISTS: Twist[] = [...ANY, ...Object.values(SEASONAL)];

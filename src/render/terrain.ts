@@ -6,6 +6,7 @@ import { C } from '../art/palette';
 import { cragTone, flower, grassTuft, leafMass, mushroom } from '../art/foliage';
 import type { Land } from '../art/lands';
 import type { Pt } from '../game/layout';
+import type { Relief } from './relief';
 
 type RGB = [number, number, number];
 const rampRGB = (ramp: Ramp): RGB[] => ramp.map((c) => hexToRgba(c).slice(0, 3) as RGB);
@@ -30,6 +31,9 @@ export type TerrainInput = {
   /** colour of the air in the distance */
   haze: string;
   land: Land;
+  relief: Relief;
+  /** for every pixel, the level map's y that is seen there */
+  under: Float32Array;
 };
 
 /** A pool of shade, or with `dx`/`dy` a long one swept away from the sun. */
@@ -136,6 +140,16 @@ export function* paintTerrain(inp: TerrainInput, dist: Float32Array): Generator<
     if (x1 - x0 < 34) for (const q of part) ledge[q] = 0;
   }
   yield;
+  // a raised road rests on a rough stone bank, a sunken one runs in a cut
+  const bank = new Int8Array(W * H), bankTall = new Uint8Array(W * H);
+  for (let x = 0; x < W; x++) for (let y = Math.max(1, groundTop); y < H; y++) {
+    const i = y * W + x, on = dist[i] < roadHalf, was = dist[i - W] < roadHalf;
+    if (on === was) continue;
+    const h = inp.relief.lift(x, inp.under[i]), jag = n3(x / 3.1, 9) * 3;
+    const tall = Math.round(was ? Math.min(16, (h - 5) * 0.55) + jag - 1 : Math.min(9, (-h - 4) * 0.5) + jag - 1);
+    if (tall < 3 || inp.spots.some((s) => Math.abs(s.x - x) < 17 && Math.abs(s.y - y) < 14)) continue;
+    for (let q = 0; q < tall + (was ? 5 : 0); q++) { const o = was ? i + q * W : i - (q + 1) * W; if (o < 0 || o >= W * H) break; bank[o] = was ? q + 1 : -(q + 1); bankTall[o] = tall; ledge[o] = 0; }
+  }
   const crag = cragTone(seed + 3), rockRGB = rampRGB(C.crag), air = hexToRgba(inp.haze);
 
   for (let y = groundTop - 4; y < H; y++) {
@@ -144,6 +158,9 @@ export function* paintTerrain(inp: TerrainInput, dist: Float32Array): Generator<
     for (let x = 0; x < W; x++) {
       const i = y * W + x;
       const d = dist[i];
+      // hillsides: bright where they face the sun in the upper left, dark on the lee and towards us
+      const gy = inp.under[i], rise = (inp.relief.lift(x + 3, gy) - inp.relief.lift(x - 3, gy)) / 6, back = (inp.relief.lift(x, gy + 3) - inp.relief.lift(x, gy - 3)) / 6;
+      const slope = Math.max(-0.24, Math.min(0.4, -rise * 0.8 - back * 0.6));
       const edgeNoise = (n3(x * 0.25, y * 0.25) - 0.5) * 4;
       const low = fbm(n1, x / 60, y / 60, 3);
       const patch = n2(x / 16 + 7, y / 11);
@@ -167,7 +184,7 @@ export function* paintTerrain(inp: TerrainInput, dist: Float32Array): Generator<
         const rim = roadHalf + edgeNoise - d;
         // paving gets paler and tighter towards the gate
         const paved = Math.max(0, 1 - Math.hypot(x - inp.gate.x, y - inp.gate.y) / 105);
-        let t = 0.36 - paved * 0.08 + (low - 0.5) * 0.4 + (patch - 0.5) * 0.12 + (paved > 0.6 ? 0 : shade[i]); // the castle's own shadow stops at its path
+        let t = 0.36 - paved * 0.08 + (low - 0.5) * 0.4 + (patch - 0.5) * 0.12 + slope * 0.8 + (paved > 0.6 ? 0 : shade[i]); // the castle's own shadow stops at its path
         const bare = n3(x / 9 + 40, y / 7); // trodden earth shows between the stones
         t += rubble(x, y) * (bare > 0.6 ? 0.35 : 1);
         if (rim < 2) t += 0.22; // worn edge
@@ -176,8 +193,17 @@ export function* paintTerrain(inp: TerrainInput, dist: Float32Array): Generator<
         const drift = land.snow && rim < 1.5 + n3(x / 7, y / 5) * 6.5 && n3(x / 3, y / 2.4) > 0.3; // snow blown in from the verge
         if (drift) put(i, grass, 0.26 + shade[i] + (rim < 2 ? 0.05 : 0.14), x, y); else put(i, dirt, t, x, y);
       } else {
-        let t = 0.36 + (low - 0.5) * 0.75 + (patch > 0.6 ? -0.08 : patch < 0.32 ? 0.12 : 0) + edge + shade[i] + near;
+        let t = 0.36 + (low - 0.5) * 0.75 + (patch > 0.6 ? -0.08 : patch < 0.32 ? 0.12 : 0) + edge + shade[i] + near + slope;
         t += Math.max(-0.2, Math.min(0.26, (at(swell, x, y) - at(swell, x + 7, y + 7)) * -2.6)); // slopes facing the sun are bright
+        const b = bank[i], bt = bankTall[i];
+        if (b > 0 && b <= bt) { // stones under the road's edge, with turf creeping over them
+          if (b === 1) put(i, dirt, 0.2, x, y);
+          else if (b > bt - 2 && n3(x * 0.6, 7) > 0.4) put(i, grass, 0.8, x, y);
+          else put(i, rockRGB, crag(x, y) + 0.06 + (b / bt) * 0.34 + shade[i], x, y);
+          continue;
+        }
+        if (b > bt) t += 0.42 - (b - bt) * 0.07;
+        else if (b < 0) { put(i, -b >= bt - 1 ? grass : dirt, -b >= bt - 1 ? 0.14 : 0.62 + (n3(x * 0.7, y * 0.7) - 0.5) * 0.4 - (-b / bt) * 0.12, x, y); continue; }
         const q = ledge[i], tall = drop[i];
         if (q > 0 && q <= tall) {
           // rock face under an overhang of turf

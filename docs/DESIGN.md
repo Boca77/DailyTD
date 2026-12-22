@@ -100,7 +100,8 @@ Generated from the seed and checked for playability:
 
 - **Region (biome) of the day:** Forest Village, Snowy Pass, Desert Oasis, Swamp Hollow, Cliff Castle. This decides the tile set and decorations only.
 - **Grid:** about 9 × 15 isometric tiles in portrait.
-- **Road:** a seeded random walk from the spawn at the top to the keep at the bottom, with limits on minimum and maximum length and on the number of turns.
+- **Road:** winds towards the keep in wide bends, like a river. The heading swings from side to side as a sine, so no turn is sharp (the tightest radius is about 60 map units, against a road 20 wide).
+- **Hills:** the road climbs to a crest between bends and dips in them (`Layout.hills`). Only the picture knows about height (`src/render/relief.ts` lifts the ground and everything on it; raised road rests on a stone bank, sunken road runs in a cut, slopes are lit from the upper left). Distances, ranges and speeds stay flat, so tall and wide screens play the same.
 - **Tower plots:** 8–14 fixed plots next to the road. Tiles that see the most of the road get priority, so plot placement is part of the daily puzzle.
 - **Daily twist (one per day, same for everyone):** one extra rule, listed in `src/game/twists.ts`. Every fifth day has the twist of that day's season (dry heat, thick fog, hard frost, fresh recruits); the days between take turns with goblin rush, lean treasury, two dragons and iron legion. A twist gives something and takes something, so no day is much easier. It stands on the parchment before the siege and under the wave counter. While developing, `?twist=<id>` shows another one.
 - **Checks:** reject and regenerate if the road is too short or too long, or if there are too few plots.

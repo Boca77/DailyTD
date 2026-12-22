@@ -82,11 +82,11 @@ export const FREEZE_REST = 1800;
 export type EnemySpec = { name: string; hp: number; speed: number; armor: number; gold: number; score: number; damage: number; flying: boolean; cost: number };
 
 export const ENEMIES: Record<EnemyType, EnemySpec> = {
-  goblin: { name: 'Goblin', hp: 8, speed: 30, armor: 0, gold: 4, score: 10, damage: 1, flying: false, cost: 4 },
-  orc: { name: 'Orc', hp: 22, speed: 19, armor: 1.5, gold: 8, score: 25, damage: 2, flying: false, cost: 10 },
-  cyclops: { name: 'Cyclops', hp: 66, speed: 12, armor: 4, gold: 20, score: 80, damage: 4, flying: false, cost: 28 },
+  goblin: { name: 'Goblin', hp: 8, speed: 26, armor: 0, gold: 4, score: 10, damage: 1, flying: false, cost: 4 },
+  orc: { name: 'Orc', hp: 22, speed: 16.5, armor: 1.5, gold: 8, score: 25, damage: 2, flying: false, cost: 10 },
+  cyclops: { name: 'Cyclops', hp: 66, speed: 10.5, armor: 4, gold: 20, score: 80, damage: 4, flying: false, cost: 28 },
   /** if it reaches the keep, the keep falls */
-  dragon: { name: 'Dragon', hp: 390, speed: 15, armor: 1, gold: 100, score: 1000, damage: 99, flying: true, cost: 0 },
+  dragon: { name: 'Dragon', hp: 370, speed: 15, armor: 1, gold: 100, score: 1000, damage: 99, flying: true, cost: 0 },
 };
 
 /** Which of its three looks an enemy wears. Some looks come with a trait. */
@@ -109,7 +109,7 @@ export const WAVE_COUNT = 10;
 export const SELL_REFUND = 0.7;
 export const TRIES_PER_DAY = 5;
 /** Gold for holding wave n (from 0). */
-export const waveGold = (wave: number): number => 20 + 5 * wave;
+export const waveGold = (wave: number): number => 28 + 7 * wave;
 
 /** Cyclops smashes the ground, stunning nearby defenders. */
 export const CYCLOPS_STUN = { every: 5000, radius: 46, ms: 1500 };

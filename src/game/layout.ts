@@ -43,6 +43,8 @@ export type Layout = {
   pathLen: number[];
   total: number;
   spots: Pt[];
+  /** hills and hollows the road runs over; only the picture knows them, distances stay flat */
+  hills: (Pt & { r: number; h: number })[];
   /** straight flight line for flying enemies */
   flyFrom: Pt;
 };
@@ -53,29 +55,27 @@ export function generateLayout(seed: number): Layout {
   const groundTop = 70;
   const gate = { x: W / 2, y: groundTop + 74 };
 
-  const pts: Pt[] = [{ x: W / 2, y: gate.y + 2 }, { x: W / 2, y: gate.y + AVENUE }];
-  const amp = 108;
-  const n = 4;
+  // straight down the avenue, then in wide bends like a river: the heading swings from
+  // side to side as a sine, so no turn is ever sharp
+  const road: Pt[] = [];
+  const p = { x: W / 2, y: gate.y + 2 }, between: Pt[] = [];
+  for (; p.y < gate.y + AVENUE; p.y++) road.push({ ...p });
   let side = r() < 0.5 ? -1 : 1;
-  for (let i = 1; i <= n; i++) {
-    const y = gate.y + AVENUE + ((H + 30 - gate.y - AVENUE) * i) / n;
-    pts.push({ x: W / 2 + side * amp * (0.55 + r() * 0.45), y });
+  for (let bend = 0; p.y < H + 30; bend++) {
+    const swing = bend ? 0.88 + r() * 0.2 : 0.75, goal = W / 2 + side * (62 + r() * 40);
+    // sideways progress per step, to find how long the bend must be to reach its goal
+    let across = 0;
+    for (let k = 0; k < 40; k++) across += Math.sin(swing * Math.sin((Math.PI * (k + 0.5)) / 40)) / 40;
+    const long = Math.max(bend ? 170 : 120, Math.min(270, Math.abs(goal - p.x) / across));
+    for (let q = 0; q < long && p.y < H + 30; q++) {
+      const a = side * swing * Math.sin((Math.PI * q) / long);
+      p.x += Math.sin(a); p.y += Math.cos(a);
+      if (q === Math.floor(long / 2)) between.push({ ...p });
+      road.push({ ...p });
+    }
     side = -side;
   }
-  pts.push({ x: pts[pts.length - 1].x, y: H + 400 });
-
-  const road: Pt[] = [];
-  for (let i = 0; i < pts.length - 1; i++) {
-    const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
-    const steps = Math.ceil(Math.hypot(p2.x - p1.x, p2.y - p1.y));
-    for (let s = 0; s < steps; s++) {
-      const t = s / steps, t2 = t * t, t3 = t2 * t;
-      road.push({
-        x: 0.5 * (2 * p1.x + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3),
-        y: 0.5 * (2 * p1.y + (-p0.y + p2.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3),
-      });
-    }
-  }
+  for (; p.y < H + 400; p.y++) road.push({ ...p });
   const roadHalf = 10;
 
   // enemies start just below the world's bottom edge
@@ -89,7 +89,7 @@ export function generateLayout(seed: number): Layout {
   const distAt = (x: number, y: number) => (x < 0 || y < 0 || x >= W || y >= H ? 1e6 : dist[Math.floor(y) * W + Math.floor(x)]);
   const spots: Pt[] = [];
   let flip = 1;
-  for (let s = 40; s < total - 40; s += 52 + r() * 14) {
+  for (let s = 34; s < total - 40; s += 37 + r() * 9) {
     const i = pathLen.findIndex((l) => l >= s);
     const a = path[Math.max(0, i - 3)], b = path[Math.min(path.length - 1, i + 3)];
     const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
@@ -105,7 +105,19 @@ export function generateLayout(seed: number): Layout {
     flip = -flip;
   }
 
-  return { seed, groundTop, gate, road, roadHalf, path, pathLen, total, spots, flyFrom: { x: W / 2 + (r() < 0.5 ? -1 : 1) * 120, y: H + 40 } };
+  // up and down along the road; its own random numbers, so the rules never depend on it
+  const hr = rng(seed ^ 0x2c1b3c6d), hills: Layout['hills'] = [];
+  // a crest on every stretch between two bends, where the road is straightest, so it never
+  // sharpens a turn (lower next to the level ground of the castle); and a shallow dip in the bends
+  for (const [k, q] of between.entries()) {
+    hills.push({ x: q.x, y: q.y, r: 60 + hr() * 8, h: (k ? 34 : 18) + hr() * 8 });
+    const n = between[k + 1];
+    if (n) { const m = road.reduce((a, c) => (Math.abs(c.y - (q.y + n.y) / 2) < Math.abs(a.y - (q.y + n.y) / 2) ? c : a)); hills.push({ x: m.x, y: m.y, r: 48, h: -10 - hr() * 4 }); }
+  }
+  // and a rise off to the side here and there
+  for (let k = 0; k < 4; k++) hills.push({ x: hr() * W, y: gate.y + AVENUE + hr() * (H - gate.y - AVENUE), r: 40 + hr() * 20, h: 10 + hr() * 10 });
+
+  return { seed, groundTop, gate, road, roadHalf, path, pathLen, total, spots, hills, flyFrom: { x: W / 2 + (r() < 0.5 ? -1 : 1) * 120, y: H + 40 } };
 }
 
 /** Position along the walking path, s measured from the spawn. Returns [x, y, dx, dy]. */
