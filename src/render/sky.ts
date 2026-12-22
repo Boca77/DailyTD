@@ -21,7 +21,17 @@ function paint(w: number, h: number, colour: (x: number, y: number) => string | 
   return cv;
 }
 
-export function paintSky(W: number, h: number, mood: Mood, seed: number, land: Land): Img {
+/** Small shapes of far-off buildings: a keep, a chapel, a ruin, a mill, houses. `#` is its lit side, `o` its dark side, `r` roof. */
+const FAR: Record<string, string[]> = {
+  keep: ['..r......', '..rr.....', '.rrrr..r.', '.##oo.rrr', '.##oo.#oo', '.##oo.#oo', '###oo##oo', '##ooo##oo', '##ooo##oo', '##ooo##oo'],
+  chapel: ['..r.....', '..r.....', '.rrr....', '.#oo....', '.#oorrrr', '.#oorrrr', '.#oo##oo', '.#oo##oo'],
+  ruin: ['#..o..', '##.o..', '##oo..', '##oo..', '##oo..', '##oo.#', '##ooo#', '##ooo#'],
+  houses: ['.......rrr..', '.rrr..rrrrr.', 'rrrrr.##ooo.', '##oo..##ooo.', '##oo........'],
+  mill: ['#...#..', '.#.#...', '..rr...', '.#.#...', '#.#oo#.', '..#oo..', '..#oo..', '.##oo..'],
+};
+
+/** The sky, and apart from it the mountains and hills, so that clouds can pass between the two. */
+export function paintSky(W: number, h: number, mood: Mood, seed: number, land: Land, gate = -999): { sky: Img; far: Img } {
   const sky = SKY[mood].map((c) => (mood === 'day' ? mix(c, ...land.sky) : c));
   const noise = makeNoise(seed + 99), r = rng(seed + 4);
   const stars = new Map<number, string>();
@@ -41,12 +51,12 @@ export function paintSky(W: number, h: number, mood: Mood, seed: number, land: L
       return base - Math.max(0.12, v) * amp + (n(x / 5, 7) - 0.5) * 6;
     });
   };
-  const reach = Math.min(h * 0.62, 52 * land.site.peaks);
+  const reach = Math.min(h * 0.74, 66 * land.site.peaks);
   const back = line(seed + 5, h - 8, reach, 74), front = line(seed + 6, h - 2, reach * 0.6, 46);
   const hills = (() => { const n = makeNoise(seed + 7); return Array.from({ length: W }, (_, x) => h - 7 - fbm(n, x / 34, 0.5, 2) * 12 - (Math.sin(x * 1.3) + Math.sin(x * 0.57)) * 0.9); })();
   const ridge = makeNoise(seed + 8);
   // rolling wooded country between the mountains and the field, in three depths
-  const roll = [[31, 19, 17, 58], [32, 12, 14, 44]].map(([sd, base, amp, freq]) => { const n = makeNoise(seed + sd); return Array.from({ length: W }, (_, x) => h - base - fbm(n, x / freq, 0.5, 2) * amp + (n(x / 1.7, 9) - 0.5) * 2.4); });
+  const roll = [[31, 23, 20, 66], [32, 14, 16, 48]].map(([sd, base, amp, freq]) => { const n = makeNoise(seed + sd); return Array.from({ length: W }, (_, x) => h - base - fbm(n, x / freq, 0.5, 2) * amp + (n(x / 1.7, 9) - 0.5) * 2.4); });
   const mountain = (x: number, y: number, top: number, hz: number) => {
     // light falls from the left: spurs run down and to the right of every peak
     const spur = ridge((x - (y - top) * 0.7) / 7, 1) - ridge((x + (y - top) * 0.6) / 9, 5);
@@ -55,14 +65,20 @@ export function paintSky(W: number, h: number, mood: Mood, seed: number, land: L
     const c = snow && mood !== 'dusk' ? (slope > 0.12 ? '#d8d8cc' : '#a9bccb') : rock[slope > 0.12 ? 0 : slope > -0.12 ? 1 : 2];
     return mix(mood === 'night' && snow ? '#6a7ca4' : c, haze, Math.min(0.9, Math.round((hz + ((y - top) / 60) * 0.2) * 12) / 12));
   };
-  return paint(W, h, (x, y) => {
+  // hedged fields on the far slopes, where people live
+  const tilled = ['meadow', 'farmland', 'village'].includes(land.place) && !land.snow, crops = ['#a08c4a', '#6f7a3c', '#8a7a44', '#5b6b38'].map((c) => mix(c, mood === 'night' ? '#141c2c' : mood === 'dusk' ? '#7a4c50' : c, mood === 'day' ? 0 : 0.7));
+  const far = paint(W, h, (x, y) => {
     if (y >= hills[x]) return mix(wood[(ridge(x / 1.8, y / 1.5) > 0.56 ? 0 : 1)], haze, 0.28);
     for (const [k, hz] of [[1, 0.5], [0, 0.68]]) if (y >= roll[k][x]) {
+      const u = x + (y - roll[k][x]) * 1.4 + k * 31, v = y - roll[k][x] + ridge(x / 9, k) * 2, cell = Math.floor(u / 17) * 7.3 + Math.floor(v / 5) * 3.9;
+      if (tilled && v > 2 && ridge(cell, 40 + k) > 0.4 && u % 17 > 1.2 && v % 5 > 1) return mix(crops[Math.floor(ridge(cell, 70) * 3.99)], haze, hz);
       const lit = y - roll[k][x] < 1.5 || ridge(x / 2.4 + k * 50, y / 1.6) > 0.62;
       return mix(wood[lit ? 0 : 1], haze, hz);
     }
     if (y >= front[x]) return mountain(x, y, front[x], 0.16);
-    if (y >= back[x]) return mountain(x, y, back[x], 0.42);
+    return y >= back[x] ? mountain(x, y, back[x], 0.42) : null;
+  });
+  const air = paint(W, h, (x, y) => {
     const d = Math.hypot(x - bx, y - by);
     if (mood === 'night') {
       if (d < 9) return Math.hypot(x - bx - 3, y - by + 2) < 2.2 || Math.hypot(x - bx + 3, y - by - 3) < 1.6 ? '#c8d4ec' : '#eef4ff';
@@ -72,6 +88,26 @@ export function paintSky(W: number, h: number, mood: Mood, seed: number, land: L
     const t = y / h + (fbm(noise, x / 40, y / 5, 2) - 0.5) * 0.09 - (mood === 'dusk' && d < 26 ? -(26 - d) * 0.012 : 0);
     const v = t * (sky.length - 1) + (grain(x, y) - 0.5) * 0.16; // broad flat bands, barely softened
     return sky[Math.max(0, Math.min(sky.length - 1, Math.round(v)))];
+  });
+  // one or two of them on the hills, never behind the castle
+  const kinds = ({ meadow: ['chapel', 'houses', 'mill'], forest: ['ruin', 'keep'], farmland: ['mill', 'houses'], village: ['houses', 'chapel'], marsh: ['ruin'], pass: ['keep'], ruins: ['ruin', 'keep'], moor: ['keep', 'ruin'], camp: ['keep', 'houses'] } as const)[land.place], g = far.getContext('2d')!;
+  for (let k = 0, q = 0; k < 30 && q < 1 + (W > 500 ? 1 : 0); k++) {
+    const x = Math.round(12 + r() * (W - 30)), deep = q === 0 ? 1 : 0, art = FAR[kinds[(q + Math.floor(r() * 2)) % kinds.length]], y = Math.round(roll[deep][x + 4]) + 2, away = deep ? 0.36 : 0.58;
+    if (Math.abs(x - gate) < 120) continue;
+    q++;
+    const wall = mood === 'night' ? ['#46506a', '#252d42'] : mood === 'dusk' ? ['#d89c78', '#6c4a56'] : ['#d6c6a4', '#74695e'], roof = land.snow ? '#dfe5e6' : mood === 'night' ? '#2a2c40' : mood === 'dusk' ? '#8a4640' : '#8c4636';
+    art.forEach((row, j) => [...row].forEach((c, i) => { if (c !== '.') { g.fillStyle = mix(c === 'r' ? roof : wall[c === '#' ? 0 : 1], haze, away); g.fillRect(x + i, y - art.length + j, 1, 1); } }));
+    if (mood !== 'day') { g.fillStyle = '#ffc060'; g.fillRect(x + 2, y - 3, 1, 1); }
+  }
+  return { sky: air, far };
+}
+
+/** Low mist over wet ground: flat ragged streaks, twice as wide as they are shown. */
+export function paintMist(W: number, mood: Mood, seed: number): Img {
+  const nz = makeNoise(seed + 201), h = 26, L = W * 2, tone = mood === 'night' ? '#8294b4' : mood === 'dusk' ? '#e8b8a0' : '#dfe8e4';
+  return paint(L, h, (x, y) => {
+    const u = (x / L) * 6.283, fall = 1 - Math.abs(y / h - 0.5) * 2; // sampled on a circle, so that the ends meet
+    return fbm(nz, 40 + Math.cos(u) * (L / 330), 40 + Math.sin(u) * (L / 330) + y / 7, 2) * 0.62 + nz(x / 19 < 1 || x > L - 19 ? 0 : x / 19, y / 1.5) * 0.18 + fall * 0.24 > 0.62 ? tone : null;
   });
 }
 

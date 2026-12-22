@@ -1,9 +1,10 @@
 // Paints the ground once per layout: sunlit olive grass broken up by dark scrub,
 // a track of sun-bleached rubble, defender spots, contact shadows under trees,
 // ponds, and small props (tufts, flowers, mushrooms).
-import { PixelCanvas, fbm, grain, hexToRgba, makeNoise, rng, type Ramp } from '../art/pixel';
+import { PixelCanvas, fbm, grain, hexToRgba, makeNoise, mix, rng, type Ramp } from '../art/pixel';
 import { C } from '../art/palette';
 import { cragTone, flower, grassTuft, leafMass, mushroom } from '../art/foliage';
+import { cobbleStone, fern, longGrass } from '../art/homestead';
 import type { Land } from '../art/lands';
 import type { Pt } from '../game/layout';
 import type { Relief } from './relief';
@@ -38,6 +39,8 @@ export type TerrainInput = {
   shadows: Shadow[];
   /** level ground: no ledge may cut through these */
   flat: { x: number; y: number; w: number; h: number }[];
+  /** trodden paths from doors to the road */
+  paths: Pt[][];
   /** colour of the air in the distance */
   haze: string;
   land: Land;
@@ -60,11 +63,11 @@ export function* paintTerrain(inp: TerrainInput, dist: Float32Array): Generator<
   const n1 = makeNoise(seed), n2 = makeNoise(seed + 11), n3 = makeNoise(seed + 23);
   const grass = rampRGB(land.grass), dirt = rampRGB(land.dirt), cobble = rampRGB(C.cobble), water = rampRGB(land.water);
   const puddle = rampRGB(['#a3a698', '#7f8379', '#5f5f55', '#4a463e', '#3a352f', '#2b2724']), wood = rampRGB(C.wood), pitch = rampRGB(['#5a5a60', '#3a3a40', '#29292e', '#1e1e22', '#151518']), crop = rampRGB(land.snow ? land.grass : land.season === 'spring' ? ['#a3ae58', '#7e8f45', '#566a34', '#5a4836', '#40342b', '#2c2625'] : land.season === 'autumn' ? ['#c8a05c', '#a07c44', '#7c5f3a', '#5a4836', '#40342b', '#2c2625'] : ['#d8bc72', '#b8954a', '#94733a', '#6c5230', '#4a3a2a', '#302824']);
-  /** below 1 is water, of a pond or the river */
-  const wetAt = (x: number, y: number, wobble: number): number => {
-    const p = pondAt(inp.ponds, x, y, wobble), i = Math.max(0, Math.min(H - 1, Math.floor(y))) * W + Math.max(0, Math.min(W - 1, Math.floor(x)));
-    return inp.river ? Math.min(p, (inp.river.dist[i] / inp.river.half) ** 2 + wobble) : p;
-  };
+  /** water you can see the bed through */
+  const shoal = water.map((c, i) => c.map((v, k) => v * 0.5 + dirt[Math.min(dirt.length - 1, i)][k] * 0.42) as RGB);
+  /** below 1 is water, of a pond, the river or the bog; filled in once the level ground is known */
+  const wet = new Float32Array(W * H).fill(9);
+  const wetAt = (x: number, y: number, wobble: number): number => wet[Math.max(0, Math.min(H - 1, Math.floor(y))) * W + Math.max(0, Math.min(W - 1, Math.floor(x)))] + wobble;
   const bridges = inp.zones.filter((z) => z.kind === 'bridge'), patches = inp.zones.filter((z) => z.kind !== 'bridge');
 
   const put = (i: number, ramp: RGB[], t: number, x: number, y: number) => {
@@ -107,11 +110,14 @@ export function* paintTerrain(inp: TerrainInput, dist: Float32Array): Generator<
   yield;
   // --- relief: broad swells lit from the upper left, and ledges where the ground drops
   const G = 4, gw = Math.ceil(W / G) + 3, gh = Math.ceil(H / G) + 3;
+  const broad = new Float32Array(gw * gh), bare = new Float32Array(gw * gh), soil = makeNoise(seed + 61);
   const swell = new Float32Array(gw * gh), step = new Float32Array(gw * gh), level = new Float32Array(gw * gh);
   const n4 = makeNoise(seed + 37), n5 = makeNoise(seed + 41);
   const flats = [...inp.flat, ...inp.spots.map((p) => ({ x: p.x - 20, y: p.y - 12, w: 40, h: 26 }))];
   for (let j = 0; j < gh; j++) for (let k = 0; k < gw; k++) {
     const x = k * G, y = j * G;
+    broad[j * gw + k] = (fbm(n2, x / 150 + 3, y / 76, 2) - 0.5) * 0.42;
+    bare[j * gw + k] = fbm(soil, x / 40 + 60, y / 20, 2) + (land.site.worn ?? 0) * (land.snow ? 0.02 : 0.08) - 0.7;
     swell[j * gw + k] = fbm(n4, x / 74, y / 48, 2);
     step[j * gw + k] = fbm(n5, x / 88, y / 40, 2);
     // ledges run out before they reach the road, a building or a defender
@@ -168,6 +174,25 @@ export function* paintTerrain(inp: TerrainInput, dist: Float32Array): Generator<
     if (tall < 3 || (inp.river && inp.river.dist[i] < inp.river.half + 9) || inp.spots.some((s) => Math.abs(s.x - x) < 17 && Math.abs(s.y - y) < 14)) continue;
     for (let q = 0; q < tall + (was ? 5 : 0); q++) { const o = was ? i + q * W : i - (q + 1) * W; if (o < 0 || o >= W * H) break; bank[o] = was ? q + 1 : -(q + 1); bankTall[o] = tall; ledge[o] = 0; }
   }
+  const flow = makeNoise(seed + 53), mire = makeNoise(seed + 59);
+  for (let y = Math.max(0, groundTop - 4); y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x;
+    let v = pondAt(inp.ponds, x, y, 0);
+    if (inp.river) { const bed = inp.river.dist[i]; if (bed < 40) v = Math.min(v, (bed / (inp.river.half * (0.84 + 0.4 * flow(x / 30 + 9, y / 30)))) ** 2); } // now wide, now narrow
+    if (land.site.wet) { const b = (fbm(mire, x / 34, y / 13, 2) - 0.6 + land.site.wet * 0.1) * at(level, x, y); if (b > 0) v = Math.min(v, 1.9 - b * 15); }
+    wet[i] = v;
+  }
+  yield;
+  // paths trodden from door to road: 2 = bare, 1 = its ragged edge
+  const trail = new Uint8Array(W * H);
+  for (const path of inp.paths) for (const p of path) {
+    const q = 2.7 + soil(p.x / 9, p.y / 9) * 1.6;
+    for (let y = Math.floor(p.y - q); y <= p.y + q; y++) for (let x = Math.floor(p.x - q * 1.5); x <= p.x + q * 1.5; x++) {
+      if (x < 0 || y < 0 || x >= W || y >= H) continue;
+      const e = Math.hypot((x - p.x) / 1.35, y - p.y) / q, i = y * W + x;
+      if (e < 1) { trail[i] = Math.max(trail[i], e < 0.66 ? 2 : 1); ledge[i] = 0; }
+    }
+  }
   const crag = cragTone(seed + 3), rockRGB = rampRGB(C.crag), air = hexToRgba(inp.haze);
 
   for (let y = groundTop - 4; y < H; y++) {
@@ -197,6 +222,7 @@ export function* paintTerrain(inp: TerrainInput, dist: Float32Array): Generator<
       }
       const inPond = wetAt(x, y, (n3(x * 0.16 + 31, y * 0.2) - 0.5) * 0.3);
       if (inPond < 1.28) {
+        const river = inp.river !== null && inp.river.dist[i] < 24;
         if (inPond < 1) {
           // deep in the middle, pale shallows, the far bank mirrored along the top
           let t = 0.62 - Math.max(0, inPond - 0.55) * 0.7 + (n3(x * 0.12, y * 0.5) - 0.5) * 0.2;
@@ -204,10 +230,23 @@ export function* paintTerrain(inp: TerrainInput, dist: Float32Array): Generator<
           if (wetAt(x, y - 8, 0) > 1) t = 0.86;
           if (bridges.length && d < roadHalf + 9) t = 0.9; // under the bridge
           if (land.snow) t = 0.24 + (low - 0.5) * 0.3 + (n2(x / 13, y / 2.4) > 0.68 ? -0.2 : 0) + (Math.abs(n2(x / 15 + 60, y / 7) - 0.5) < 0.012 ? 0.34 : 0); // ice, swept snow, cracks
+          else {
+            if (wetAt(x - 3, y, 0) > 1) t += 0.14; // the bank on the sunny side throws its shade on the water
+            if (river) { // threads of current, drawn out along the bed
+              const across = Math.abs(inp.river!.dist[Math.min(W * H - 1, i + 3)] - inp.river!.dist[Math.max(0, i - 3)]) > 3;
+              const thread = across ? flow(x / 2.1, y / 13) : flow(x / 13, y / 1.7);
+              t += (thread - 0.5) * 0.34 - (thread > 0.8 && inPond < 0.7 ? 0.2 : 0);
+            }
+            if (inPond > 0.5 + (flow(x / 7, y / 5) - 0.5) * 0.5 && t < 0.8) { put(i, shoal, 0.42 + (inPond < 0.75 ? 0.16 : 0) + rubble(x * 0.8, y * 0.8) * 0.5 + (t - 0.5) * 0.5, x, y); continue; } // pebbles under the shallows
+          }
           put(i, water, t, x, y);
-        } else if (inPond < 1.13) put(i, dirt, 0.42 + (n3(x, y) - 0.5) * 0.3, x, y);
-        else put(i, grass, 0.62 + (n3(x, y) - 0.5) * 0.2, x, y);
+        } else if (inPond < 1.12) put(i, dirt, wetAt(x + 3, y, 0) < 1 ? 0.78 : wetAt(x - 3, y, 0) < 1 ? 0.3 : 0.56, x, y); // one bank lit, the other in its own shade
+        else put(i, grass, 0.66 + (n3(x, y) - 0.5) * 0.24, x, y);
         continue;
+      }
+      if (inPond < 2.5 && d > roadHalf + 3 && !land.snow) { // gravel bars and trampled mud along the water
+        const bar = soil(x / 17, y / 11) + (n3(x * 0.5, y * 0.5) - 0.5) * 0.16, reach = 1.28 + Math.max(0, bar - (land.site.wet ? 0.34 : 0.48)) * 4.4;
+        if (inPond < reach) { put(i, land.site.wet ? puddle : dirt, (land.site.wet ? 0.62 : 0.36) + (reach - inPond < 0.16 ? 0.22 : 0) + rubble(x * 1.15, y * 1.15) * 0.8 + shade[i] * 0.8, x, y); continue; }
       }
       if (d < roadHalf + edgeNoise) {
         const z = patches.find((q) => (1 - Math.hypot(x - q.x, gy - q.y) / q.r) + (n3(x * 0.13 + 7, y * 0.17) - 0.5) * 0.42 > (q.kind === 'paved' ? 0 : 0.14));
@@ -236,7 +275,7 @@ export function* paintTerrain(inp: TerrainInput, dist: Float32Array): Generator<
         const drift = land.snow && rim < 1.5 + n3(x / 7, y / 5) * 6.5 && n3(x / 3, y / 2.4) > 0.3; // snow blown in from the verge
         if (drift) put(i, grass, 0.26 + shade[i] + (rim < 2 ? 0.05 : 0.14), x, y); else put(i, dirt, t, x, y);
       } else {
-        let t = 0.36 + (low - 0.5) * 0.75 + (patch > 0.6 ? -0.08 : patch < 0.32 ? 0.12 : 0) + edge + shade[i] + near + slope;
+        let t = 0.36 + (low - 0.5) * 0.75 + at(broad, x, y) + (patch > 0.6 ? -0.08 : patch < 0.32 ? 0.12 : 0) + edge + shade[i] + near + slope;
         t += Math.max(-0.2, Math.min(0.26, (at(swell, x, y) - at(swell, x + 7, y + 7)) * -2.6)); // slopes facing the sun are bright
         const b = bank[i], bt = bankTall[i];
         if (b > 0 && b <= bt) { // stones under the road's edge, with turf creeping over them
@@ -264,6 +303,16 @@ export function* paintTerrain(inp: TerrainInput, dist: Float32Array): Generator<
           continue;
         }
         if (d < roadHalf + edgeNoise + 2.5) t += 0.26; // grass shadowed by the road bank
+        if (trail[i] === 2 || (trail[i] === 1 && n3(x * 0.6, y * 0.6) > 0.46)) {
+          const stone = rubble(x, y);
+          put(i, dirt, 0.42 + (low - 0.5) * 0.3 + stone * 0.5 + slope * 0.7 + shade[i] * 0.8 + (trail[i] === 1 ? 0.2 : 0) + near, x, y);
+          continue;
+        }
+        const thin = at(bare, x, y), bald = thin > -0.07 ? thin + (n3(x * 0.34, y * 0.5) - 0.5) * 0.12 : -1; // turf worn through to the soil
+        if (bald > 0) {
+          if (bald < 0.014) t += 0.24;
+          else { put(i, dirt, 0.5 + (low - 0.5) * 0.4 + rubble(x, y) * (n3(x / 9 + 40, y / 7) > 0.5 ? 0.85 : 0.3) + slope * 0.7 + shade[i] * 0.8 + near, x, y); continue; }
+        }
         const blade = n3(x * 0.9, y * 0.55);
         if (blade > 0.72) t -= land.snow ? 0.05 : 0.13; else if (blade < 0.26) t += land.snow ? 0.06 : 0.15;
         put(i, grass, t, x, y);
@@ -324,7 +373,40 @@ export function* paintTerrain(inp: TerrainInput, dist: Float32Array): Generator<
     const mx = Math.min(W - 1, Math.max(0, x + (pc.w >> 1))), my = Math.min(H - 1, y + (pc.h >> 1));
     if (dist[my * W + mx] < roadHalf + 4 + pc.w / 2 || wetAt(mx, my, 0) < 1.7) continue;
     if (inp.spots.some((s) => Math.abs(s.x - mx) < 18 + pc.w / 2 && Math.abs(s.y - my) < 11 + pc.h / 2)) continue;
-    if (tilled(mx, my)) continue;
+    if (tilled(mx, my) || trail[my * W + mx]) continue;
+    blit(pc, x, y);
+  }
+  // swathes of long grass, back to front so that each clump overlaps the one behind
+  const tall = land.snow ? C.thatch.map((c, i) => mix(c, land.grass[Math.min(4, i + 1)], 0.42)) : land.grass, longs = Array.from({ length: 9 }, (_, i) => longGrass(i + seed, tall)), sward = makeNoise(seed + 83);
+  const free = (x: number, y: number, pad: number) => x >= 0 && y >= 0 && x < W && y < H && dist[y * W + x] > roadHalf + pad && wetAt(x, y, 0) > 1.35 && !trail[y * W + x] && !tilled(x, y) && !inp.spots.some((s) => Math.abs(s.x - x) < 24 && Math.abs(s.y - y) < 17);
+  const step2 = land.snow ? 13 : 7;
+  for (let y = groundTop + 8; y < H + 6; y += 4) for (let x = r() * 7; x < W; x += step2 * (0.6 + r() * 0.8)) {
+    const g = fbm(sward, x / 58, y / 27, 2), k = Math.floor(x), foot = Math.min(H - 1, y);
+    if (g < (land.snow ? 0.66 : 0.615) + r() * 0.06 || !free(k, foot, 8) || !free(Math.min(W - 1, k + 7), foot, 8)) continue;
+    blit(longs[Math.floor(r() * longs.length)], k - 7, y - 12);
+    if (!land.snow && r() < 0.05) blit(flowers[Math.floor(r() * flowers.length)], k - 2 + Math.floor(r() * 5), y - 11);
+  }
+  // ferns in the shade of the trees
+  if (land.site.ferns && !land.snow) {
+    const ferns = Array.from({ length: 5 }, (_, i) => fern(i + seed, i % 2 ? land.leaves.leafGreen : land.grass));
+    for (let k = 0; k < (W * (H - groundTop)) / 90 * land.site.ferns; k++) {
+      const x = Math.floor(r() * W), y = groundTop + 14 + Math.floor(r() * (H - groundTop - 14));
+      if (free(x, y, 11) && shade[y * W + x] > 0.2) blit(ferns[Math.floor(r() * ferns.length)], x - 9, y - 10);
+    }
+  }
+  // stones washed out along the water and lying in bare soil
+  const pebbles = Array.from({ length: 14 }, (_, i) => cobbleStone(i + seed, 4 + Math.round((i % 5) * 1.7) + (i === 13 ? 3 : 0)));
+  for (let k = 0, set = 0; k < 5200 && set < (W * (H - groundTop)) / 1500 + (inp.river ? 24 : 0); k++) {
+    const x = Math.floor(r() * W), y = groundTop + 10 + Math.floor(r() * (H - groundTop - 12)), v = wetAt(x, y, 0), pc = pebbles[Math.floor(r() * pebbles.length)];
+    const shore = v > 0.45 && v < 1.6 && soil(x / 23 + 5, y / 17) + r() * 0.2 > 0.62; // in drifts, with clear bank between
+    if (!shore && (r() > 0.04 || v < 1.5)) continue;
+    if (dist[y * W + x] < roadHalf + 9 || inp.spots.some((s) => Math.abs(s.x - x) < 26 && Math.abs(s.y - y) < 17) || (v < 1 && land.snow)) continue;
+    set++;
+    for (let q = 0; q < pc.w + 3; q++) for (const j of v < 1 ? [-1, 0] : [0]) { // foam where it stands in water, shade where it lies on land
+      const xx = x + q - 1, yy = y + pc.h + j, o = yy * W + xx;
+      if (xx < 0 || xx >= W || yy >= H) continue;
+      if (v < 1) { if (n3(xx, yy) > 0.4) put(o, water, j ? 0.12 : 0.3, xx, yy); } else for (let c = 0; c < 3; c++) data[o * 4 + c] *= 0.6;
+    }
     blit(pc, x, y);
   }
   const count = Math.round((W * (H - groundTop)) / 150);
@@ -333,7 +415,7 @@ export function* paintTerrain(inp: TerrainInput, dist: Float32Array): Generator<
     const d = dist[y * W + x];
     if (inp.spots.some((s) => Math.abs(s.x - x - 3) < 20 && Math.abs(s.y - y - 3) < 13)) continue;
     if (d < roadHalf + 2 || wetAt(x, y, 0) < 1.3) continue;
-    if (tilled(x + 3, y + 3)) continue;
+    if (tilled(x + 3, y + 3) || trail[y * W + x]) continue;
     const roll = r();
     const clump = fbm(n2, x / 50, y / 50, 2);
     if (roll < 0.8) blit((clump > 0.5 ? darkTufts : tufts)[Math.floor(r() * (clump > 0.5 ? darkTufts : tufts).length)], x, y);
@@ -375,12 +457,14 @@ export function* paintTerrain(inp: TerrainInput, dist: Float32Array): Generator<
   return img;
 }
 
-/** Squared elliptical distance to the nearest pond: below 1 is water. */
+/** Squared distance to the nearest pond, by its own uneven outline: below 1 is water. */
 export function pondAt(ponds: Pond[], x: number, y: number, wobble: number): number {
   let best = 9;
   for (const p of ponds) {
-    const nx = (x + 0.5 - p.x) / p.rx, ny = (y + 0.5 - p.y) / p.ry;
-    best = Math.min(best, nx * nx + ny * ny + wobble);
+    const nx = (x + 0.5 - p.x) / p.rx, ny = (y + 0.5 - p.y) / p.ry, d = nx * nx + ny * ny;
+    if (d > 9) continue;
+    const a = Math.atan2(ny, nx), f = p.x * 0.7 + p.y * 1.3; // bays and points, none beyond the ellipse
+    best = Math.min(best, d / (0.86 + 0.09 * Math.cos(a * 2 + f) + 0.07 * Math.cos(a * 3 + f * 1.7) + 0.05 * Math.cos(a * 5 + f * 2.3)) ** 2 + wobble);
   }
   return best;
 }

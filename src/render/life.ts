@@ -4,6 +4,7 @@ import { rng } from '../art/pixel';
 import { C } from '../art/palette';
 import type { Land } from '../art/lands';
 import { CHIMNEY, COTTAGE, bird, butterfly, duck, lilyPad, sheep } from '../art/props';
+import { CRITTERS, critter, type CritterKind } from '../art/critters';
 import type { Pt } from '../game/layout';
 import type { Fx } from './fx';
 import type { Mood } from './sky';
@@ -11,20 +12,25 @@ import { toImage, type Img } from './spriteCache';
 import { PASTURE, type Prop, type World } from './world';
 
 type Pose = [right: Img, left: Img];
-export type LifeArt = { sheep: Pose[]; duck: Pose[]; bird: Pose[]; butterflies: Img[][]; lily: Img };
+export type LifeArt = { sheep: Pose[]; duck: Pose[]; bird: Pose[]; butterflies: Img[][]; lily: Img; critters: Record<CritterKind, Pose[]> };
 export function buildLifeArt(): LifeArt {
   const poses = (f: (n: number) => ReturnType<typeof sheep>, n: number): Pose[] => Array.from({ length: n }, (_, i) => [toImage(f(i)), toImage(f(i).flipped())]);
   return {
-    sheep: poses(sheep, 4), duck: poses(duck, 2), bird: poses(bird, 4), lily: toImage(lilyPad()),
+    sheep: poses(sheep, 4), duck: poses(duck, 2), bird: poses(bird, 4), lily: toImage(lilyPad()), critters: Object.fromEntries(CRITTERS.map((k) => [k, Array.from({ length: 4 }, (_, i) => [toImage(critter(k, i)), toImage(critter(k, i).flipped())])])) as LifeArt['critters'],
     butterflies: [C.gold, C.arcane, C.ice, C.roofTile].map((ramp) => [toImage(butterfly(0, ramp)), toImage(butterfly(1, ramp))]),
   };
 }
 
 type Sheep = Pt & { tx: number; ty: number; wait: number; left: boolean; phase: number };
+/** An animal about the place; it wanders around where it lives. */
+type Critter = Sheep & { kind: CritterKind; home: Pt };
+/** how far each strays, how fast it walks (px/ms) and the longest it stands still (ms) */
+const HABITS: Record<CritterKind, [number, number, number]> = { hen: [12, 0.016, 3200], heron: [0, 0, 1e9], deer: [12, 0.012, 9000], crow: [12, 0.02, 4200] };
 type Bird = Pt & { v: number; phase: number };
 
 export class Life {
   readonly sheep: Sheep[] = [];
+  readonly critters: Critter[] = [];
   private birds: Bird[] = [];
   private nextFlock = 2500;
   private flutter: (Pt & { phase: number; art: Img[] })[] = [];
@@ -41,6 +47,7 @@ export class Life {
       const x = pasture.x + (r() - 0.5) * PASTURE.w * 0.8, y = pasture.y - r() * 26;
       if (walkable(x, y)) this.sheep.push({ x, y, tx: x, ty: y, wait: r() * 6000, left: r() < 0.5, phase: r() * 1000 });
     }
+    for (const q of world.critters) if (mood !== 'night' || q.kind === 'deer') this.critters.push({ x: q.x, y: q.y, home: { x: q.x, y: q.y }, kind: q.kind, tx: q.x, ty: q.y, wait: r() * 5000, left: r() < 0.5, phase: r() * 4000 });
     for (const m of world.meadows) if (mood !== 'night' && land.season !== 'autumn') this.flutter.push({ x: m.x, y: m.y, phase: r() * 100, art: art.butterflies[Math.floor(r() * art.butterflies.length)] });
     if (!land.snow) for (const p of world.ponds) for (let k = 0; k < 9; k++) {
       const a = r() * 6.28, d = Math.sqrt(r()) * 0.75;
@@ -62,6 +69,18 @@ export class Life {
         continue;
       }
       s.x += ((s.tx - s.x) / d) * dt * 0.007; s.y += ((s.ty - s.y) / d) * dt * 0.007;
+    }
+    for (const s of this.critters) {
+      const [far, speed, rest] = HABITS[s.kind];
+      if (!far || (s.wait -= dt) > 0) continue;
+      const d = Math.hypot(s.tx - s.x, s.ty - s.y);
+      if (d < 1) {
+        const x = s.home.x + (Math.random() - 0.5) * far * 2, y = s.home.y + (Math.random() - 0.5) * far * 0.7;
+        if (this.walkable(x, y) && this.walkable((x + s.x) / 2, (y + s.y) / 2)) { s.tx = x; s.ty = y; s.left = x < s.x; }
+        s.wait = 600 + Math.random() * rest;
+        continue;
+      }
+      s.x += ((s.tx - s.x) / d) * dt * speed; s.y += ((s.ty - s.y) / d) * dt * speed;
     }
     for (const b of this.birds) b.x += (b.v * dt) / 1000;
     this.birds = this.birds.filter((b) => b.x > -40 && b.x < this.W + 40);
@@ -114,6 +133,15 @@ export class Life {
     c.fillStyle = 'rgba(14,17,20,0.28)';
     c.fillRect(Math.round(s.x - 11), Math.round(s.y - 1), 22, 2);
     c.drawImage(this.art.sheep[f][s.left ? 1 : 0], Math.round(s.x - 16), Math.round(s.y - 22));
+  }
+
+  drawCritter(c: CanvasRenderingContext2D, s: Critter, t: number): void {
+    const walks = s.wait <= 0, quick = s.kind === 'hen' || s.kind === 'crow', beat = (t + s.phase) / (quick ? 420 : 2300);
+    const f = walks ? 2 + (Math.floor(t / (quick ? 110 : 190)) % 2) : quick ? (Math.floor(beat) % 5 < 2 && Math.floor(beat * 2.4) % 2 ? 1 : 0) : Math.floor(beat) % (s.kind === 'deer' ? 3 : 5) ? 0 : 1;
+    const img = this.art.critters[s.kind][f][s.left ? 1 : 0], x = Math.round(s.x - img.width / 2), y = Math.round(s.y - img.height + 1);
+    if (s.kind === 'heron') { c.fillStyle = 'rgba(214,232,230,0.5)'; const w = 4 + Math.floor((t / 340 + s.phase) % 4); c.fillRect(Math.round(s.x - w), Math.round(s.y), w * 2, 1); }
+    else { c.fillStyle = 'rgba(14,17,20,0.28)'; c.fillRect(x + 2, Math.round(s.y - 1), Math.round(img.width * 0.75), 2); }
+    c.drawImage(img, x, y);
   }
 
   /** Butterflies and birds, above the scenery. */

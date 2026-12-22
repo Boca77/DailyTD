@@ -22,7 +22,7 @@ import { Fx } from './fx';
 import { WeatherLayer } from './weatherLayer';
 import { Relief } from './relief';
 import { Life, buildLifeArt, type LifeArt } from './life';
-import { paintCloud, paintCloudShadow, paintSky, type Mood } from './sky';
+import { paintCloud, paintCloudShadow, paintMist, paintSky, type Mood } from './sky';
 import { Anim, drawAnim, pixelEllipse, rotations, toImage, warm, type GlowQueue, type Img, type LightQueue } from './spriteCache';
 import { paintTerrain, pondAt } from './terrain';
 import { fitCamera, toView, toViewDir, type Camera } from './view';
@@ -92,6 +92,8 @@ export class KingdomScene {
   private terrainImg!: Img;
   private shaftImg!: Img;
   private fogImg!: Img;
+  private farImg!: Img;
+  private mistImg: Img | null = null;
   private vignetteImg!: Img;
   private world!: World;
   private life!: Life;
@@ -214,7 +216,7 @@ export class KingdomScene {
 
   /** Give layer memory back at once; Safari keeps dropped canvases alive for a long time. */
   private release(): void {
-    for (const img of [this.skyImg, this.terrainImg, this.shaftImg, this.fogImg, this.vignetteImg]) release(img);
+    for (const img of [this.skyImg, this.farImg, this.terrainImg, this.shaftImg, this.fogImg, this.vignetteImg, this.mistImg ?? undefined]) release(img);
     for (const cl of [...this.clouds, ...this.cloudShadows]) release(cl.img);
     this.clouds = []; this.cloudShadows = [];
   }
@@ -289,18 +291,19 @@ export class KingdomScene {
       { x: 0, y: 0, w: hudW, h: hudH }, { x: W - hudW, y: 0, w: hudW, h: hudH },
       { x: this.cam.orientation === 'left' ? 0 : wide ? W - barW : (W - barW) / 2, y: H - barH, w: barW, h: barH },
     ];
-    this.world = plantWorld({ seed: L.seed, W, H, groundTop, haze: HAZE[this.mood], gate: this.gate, castle: CASTLES[L.castle], spots: this.spots, road, roadHalf: ROAD_HALF, distAt: clearAt, bridges: zones.filter((z) => z.kind === 'bridge'), shrine: this.spots[L.shrine] ?? null, lake: L.lake && { ...this.at(L.lake), r: L.lake.r }, slopeAt: (x, y) => { const g = this.relief; return Math.hypot(g.lift(x + 6, y) - g.lift(x - 6, y), g.lift(x, y + 6) - g.lift(x, y - 6)) / 12; }, avoid, panel: { x: W / 2 - 104 / scale, y: 0, w: 208 / scale, h: 80 / scale } }, this.art.scenery);
+    this.world = plantWorld({ seed: L.seed, W, H, groundTop, haze: HAZE[this.mood], gate: this.gate, castle: CASTLES[L.castle], spots: this.spots, road, roadHalf: ROAD_HALF, distAt: clearAt, river: L.river ? L.river.filter((_, i) => i % 4 === 0).map((p) => this.at(p)).filter(near) : [], inRiver: (x, y) => riverDist !== null && riverDist[Math.max(0, Math.min(H - 1, Math.floor(y))) * W + Math.max(0, Math.min(W - 1, Math.floor(x)))] < RIVER_HALF + 6, bridges: zones.filter((z) => z.kind === 'bridge'), shrine: this.spots[L.shrine] ?? null, lake: L.lake && { ...this.at(L.lake), r: L.lake.r }, slopeAt: (x, y) => { const g = this.relief; return Math.hypot(g.lift(x + 6, y) - g.lift(x - 6, y), g.lift(x, y + 6) - g.lift(x, y - 6)) / 12; }, avoid, panel: { x: W / 2 - 104 / scale, y: 0, w: 208 / scale, h: 80 / scale } }, this.art.scenery);
     yield;
     const { ponds, meadows, shadows } = this.world;
     this.life = new Life(this.art.life, this.world, W, H, groundTop, this.mood, this.land, L.seed, (x, y) => clearAt(x, y) > ROAD_HALF + 8 && pondAt(ponds, x, y, 0) > 1.4);
 
     const ground = [...shadows, { x: this.gate.x + 8, y: this.gate.y - 14, rx: CASTLES[L.castle].half, ry: 12 }];
-    this.terrainImg = canvasFrom(yield* paintTerrain({ W, H, seed: L.seed, groundTop, road, roadHalf: ROAD_HALF, spots: this.spots, gate: this.gate, castle: CASTLES[L.castle].half, ponds, meadows, shadows: ground, flat: this.world.flat, haze: HAZE[this.mood], land: this.land, relief: this.relief, under, river: riverDist && { dist: riverDist, half: RIVER_HALF }, zones, fields: this.world.fields, shrine: this.spots[L.shrine] ?? null }, dist));
+    this.terrainImg = canvasFrom(yield* paintTerrain({ W, H, seed: L.seed, groundTop, road, roadHalf: ROAD_HALF, spots: this.spots, gate: this.gate, castle: CASTLES[L.castle].half, ponds, meadows, shadows: ground, flat: this.world.flat, haze: HAZE[this.mood], land: this.land, relief: this.relief, under, river: riverDist && { dist: riverDist, half: RIVER_HALF }, zones, fields: this.world.fields, paths: this.world.paths, shrine: this.spots[L.shrine] ?? null }, dist));
     yield;
-    this.skyImg = paintSky(W, groundTop + 6, this.mood, L.seed, this.land);
+    ({ sky: this.skyImg, far: this.farImg } = paintSky(W, groundTop + 6, this.mood, L.seed, this.land, this.gate.x));
     yield;
     this.shaftImg = this.paintShafts();
     this.fogImg = this.paintFog();
+    this.mistImg = this.land.site.wet && !this.land.snow ? paintMist(W, this.mood, L.seed) : null;
     this.vignetteImg = this.paintVignette();
     const r = rng(L.seed + 1);
     const n = Math.ceil(W / 110) + 1;
@@ -630,6 +633,7 @@ export class KingdomScene {
 
     c.drawImage(this.skyImg, 0, 0);
     for (const cl of this.clouds) c.drawImage(cl.img, Math.round(cl.x), cl.y);
+    c.drawImage(this.farImg, 0, 0);
     this.sky.drawSky(c, W, this.groundTop + 6, this.mood);
     // the ground hides the lower part of clouds that hang behind the hills
     c.drawImage(this.terrainImg, 0, 0);
@@ -642,6 +646,7 @@ export class KingdomScene {
     const { gate } = this;
     const stands: Stand[] = world.props.map((p) => ({ y: p.y, draw: () => this.drawProp(p, t, glows, lights) }));
     for (const s of this.life.sheep) stands.push({ y: s.y, draw: () => this.life.drawSheep(c, s, t) });
+    for (const a of this.life.critters) stands.push({ y: a.y, draw: () => this.life.drawCritter(c, a, t) });
     stands.push({ y: gate.y - 16, draw: () => drawAnim(c, this.castleAnim(this.triesLeft), t, gate.x, gate.y, false, 0, glows, lights) });
     for (const d of g.defenders) {
       const p = this.at(this.standing(d));
@@ -680,6 +685,12 @@ export class KingdomScene {
     for (const cl of this.cloudShadows) c.drawImage(cl.img, Math.round(cl.x), cl.y);
     c.globalCompositeOperation = 'source-over';
     c.globalAlpha = 1;
+    if (this.mistImg) for (let k = 0; k < 4; k++) { // over the marsh, in slow layers
+      const off = (t / (70 + k * 23) + k * W * 0.6) % (W * 2), y = Math.round(this.groundTop + (H - this.groundTop) * (0.06 + k * 0.25));
+      c.globalAlpha = 0.17 - k * 0.022;
+      c.drawImage(this.mistImg, -Math.round(off), y); c.drawImage(this.mistImg, W * 2 - Math.round(off), y);
+    }
+    c.globalAlpha = 1;
     this.life.drawAir(c, t);
     this.fx.draw(c, false);
 
@@ -701,12 +712,12 @@ export class KingdomScene {
   private drawCurrent(t: number): void {
     const { c, current } = this;
     if (!current.length || this.land.snow) return;
-    for (let k = 0; k < current.length / 5; k++) {
-      const p = current[Math.floor((k * 5 + t / 90 + (k % 3) * 1.7) % current.length)], off = ((k * 7) % 19) - 9, tw = Math.sin(t / 380 + k * 1.9);
-      if (tw < -0.2) continue;
-      const wide = this.cam.orientation !== 'tall';
-      c.fillStyle = tw > 0.6 ? 'rgba(214,236,238,0.75)' : 'rgba(141,182,204,0.6)';
-      c.fillRect(Math.round(p.x + (wide ? off : 0)), Math.round(p.y + (wide ? 0 : off * 0.8)), wide ? 2 : 5, wide ? 4 : 1);
+    for (let k = 0; k < current.length / 3; k++) { // thin threads of light sliding downstream
+      const p = current[Math.floor((k * 3 + t / 70 + (k % 3) * 1.7) % current.length)], off = ((k * 7) % 17) - 8, tw = Math.sin(t / 420 + k * 1.9);
+      if (tw < 0) continue;
+      const wide = this.cam.orientation !== 'tall', long = 3 + (k % 4);
+      c.fillStyle = tw > 0.7 ? 'rgba(222,236,232,0.6)' : 'rgba(158,192,198,0.42)';
+      c.fillRect(Math.round(p.x + (wide ? off : 0)), Math.round(p.y + (wide ? 0 : off * 0.8)), wide ? 1 : long, wide ? long : 1);
     }
   }
 

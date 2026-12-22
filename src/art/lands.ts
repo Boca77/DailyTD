@@ -4,6 +4,7 @@
 import type { Landmark, Place } from '../game/stage';
 import { PixelCanvas, makeNoise, mix, type LitCanvas, type Ramp } from './pixel';
 import { C } from './palette';
+import type { CritterKind } from './critters';
 
 export const SEASONS = ['summer', 'autumn', 'winter', 'spring'] as const;
 export type { Landmark, Place };
@@ -74,7 +75,7 @@ const LOOKS: Record<Season, Look> = {
 LOOKS.autumn.falling = [LOOKS.autumn.leaves.leafDeep, LOOKS.autumn.leaves.leafGreen, LOOKS.autumn.leaves.leafAutumn];
 LOOKS.spring.falling = [LOOKS.spring.leaves.leafAutumn];
 
-export type Relic = 'arch' | 'pillar' | 'wall' | 'stones' | 'tent' | 'cart' | 'well' | 'scarecrow' | 'campfire' | 'banner' | 'yard' | 'crag' | 'reeds' | 'log' | 'stump';
+export type Relic = 'shed' | 'stall' | 'garden' | 'laundry' | 'stores' | 'boat' | 'signpost' | 'cairn' | 'arch' | 'pillar' | 'wall' | 'stones' | 'tent' | 'cart' | 'well' | 'scarecrow' | 'campfire' | 'banner' | 'yard' | 'crag' | 'reeds' | 'log' | 'stump';
 /** How a place differs from open meadow. */
 export type PlaceLook = {
   /** tints, with their strength */
@@ -87,21 +88,25 @@ export type PlaceLook = {
   /** compared with the meadow */
   rocks: number; ledges: number; peaks: number;
   meadows: number; flowers?: readonly string[]; scrub?: Ramp;
+  /** how much of the turf is worn away (0 = little), how boggy it is (0 = dry), and ferns under the trees */
+  worn?: number; wet?: number; ferns?: number;
+  /** animals seen about the place */
+  critters: [CritterKind, number][];
   /** what stands about, in order of importance */
   relics: [Relic, number][];
 };
-const MEADOW: PlaceLook = { grove: 0.47, pines: 0.52, cottages: 2, landmark: true, pasture: true, ponds: 1, fields: 0, lanterns: true, rocks: 1, ledges: 1, peaks: 1, meadows: 7, relics: [['yard', 2], ['log', 2], ['stump', 3]] };
+const MEADOW: PlaceLook = { grove: 0.47, pines: 0.52, cottages: 2, landmark: true, pasture: true, ponds: 1, fields: 0, lanterns: true, rocks: 1, ledges: 1, peaks: 1, meadows: 7, critters: [['hen', 3], ['deer', 1]], relics: [['shed', 1], ['garden', 1], ['signpost', 1], ['stores', 1], ['laundry', 1], ['boat', 1], ['yard', 1], ['log', 2], ['stump', 2]] };
 const HEATHER: Ramp = ['#c8a2b8', '#a87f9c', '#83607c', '#5f475d', '#423443', '#2b2630', '#19181d'];
 export const PLACE_LOOKS: Record<Place, PlaceLook> = {
   meadow: MEADOW,
-  forest: { ...MEADOW, grass: ['#33502e', 0.22], grove: 0.42, pines: 0.68, cottages: 1, landmark: false, pasture: false, meadows: 3, relics: [['log', 4], ['stump', 6], ['stones', 2]] },
-  farmland: { ...MEADOW, grass: ['#b39a42', 0.16], grove: 0.58, pines: 0.2, fields: 5, rocks: 0.4, ledges: 0.5, relics: [['scarecrow', 2], ['cart', 1], ['yard', 3], ['stump', 1]] },
-  village: { ...MEADOW, grove: 0.57, pines: 0.35, cottages: 5, pasture: false, rocks: 0.4, ledges: 0.6, meadows: 5, relics: [['well', 1], ['cart', 2], ['yard', 4], ['log', 1]] },
-  marsh: { ...MEADOW, grass: ['#4b5a48', 0.42], dirt: ['#4e4336', 0.36], water: ['#4f6152', 0.62], grove: 0.53, pines: 0.3, dead: true, cottages: 0, landmark: false, pasture: false, ponds: 5, rocks: 0.5, ledges: 0.3, meadows: 2, relics: [['reeds', 18], ['log', 4], ['stump', 3]] },
-  pass: { ...MEADOW, grass: ['#70766c', 0.42], dirt: ['#97938b', 0.42], grove: 0.54, pines: 0.97, cottages: 0, pasture: false, ponds: 1, rocks: 3, ledges: 1.35, peaks: 1.7, meadows: 2, relics: [['crag', 7], ['log', 1], ['stump', 2]] },
-  ruins: { ...MEADOW, grass: ['#4c5c34', 0.2], grove: 0.52, cottages: 0, pasture: false, rocks: 1.6, meadows: 4, relics: [['arch', 2], ['pillar', 7], ['wall', 4]] },
-  moor: { ...MEADOW, grass: ['#7a5d63', 0.3], grove: 0.63, pines: 0.6, cottages: 1, landmark: false, rocks: 1.7, meadows: 16, flowers: ['#a98a9c', '#8f6f92', '#c2a3b4', '#85667c'], scrub: HEATHER, relics: [['stones', 9], ['log', 1]] },
-  camp: { ...MEADOW, grass: ['#6c6038', 0.24], dirt: ['#7a6248', 0.2], grove: 0.54, pines: 0.6, cottages: 0, landmark: false, pasture: false, meadows: 2, relics: [['campfire', 1], ['tent', 5], ['cart', 2], ['banner', 4], ['yard', 1], ['stump', 4]] },
+  forest: { ...MEADOW, grass: ['#33502e', 0.22], grove: 0.42, pines: 0.68, cottages: 1, landmark: false, pasture: false, meadows: 3, ferns: 1, critters: [['deer', 3], ['crow', 2]], relics: [['shed', 1], ['signpost', 1], ['boat', 1], ['log', 4], ['stump', 6], ['stores', 1]] },
+  farmland: { ...MEADOW, grass: ['#b39a42', 0.16], grove: 0.58, pines: 0.2, fields: 5, rocks: 0.4, ledges: 0.5, worn: 0.2, critters: [['hen', 4], ['crow', 4]], relics: [['shed', 2], ['garden', 1], ['scarecrow', 2], ['cart', 1], ['yard', 2], ['stores', 1], ['signpost', 1], ['laundry', 1]] },
+  village: { ...MEADOW, grove: 0.57, pines: 0.35, cottages: 5, pasture: false, rocks: 0.4, ledges: 0.6, worn: 0.3, meadows: 5, critters: [['hen', 5]], relics: [['well', 1], ['shed', 4], ['stall', 2], ['garden', 2], ['laundry', 1], ['stores', 2], ['cart', 1], ['yard', 1], ['signpost', 1]] },
+  marsh: { ...MEADOW, grass: ['#4b5a48', 0.42], dirt: ['#4e4336', 0.36], water: ['#4f6152', 0.62], grove: 0.53, pines: 0.3, dead: true, cottages: 0, landmark: false, pasture: false, ponds: 5, rocks: 0.5, ledges: 0.3, meadows: 2, wet: 1, critters: [['heron', 3], ['crow', 2]], relics: [['reeds', 18], ['boat', 1], ['signpost', 1], ['log', 3], ['stump', 3]] },
+  pass: { ...MEADOW, grass: ['#70766c', 0.42], dirt: ['#97938b', 0.42], grove: 0.54, pines: 0.97, cottages: 0, pasture: false, ponds: 1, rocks: 3, ledges: 1.35, peaks: 1.7, meadows: 2, worn: 0.8, critters: [['deer', 2], ['crow', 2]], relics: [['crag', 7], ['cairn', 3], ['signpost', 1], ['log', 1], ['stump', 2]] },
+  ruins: { ...MEADOW, grass: ['#4c5c34', 0.2], grove: 0.52, cottages: 0, pasture: false, rocks: 1.6, meadows: 4, worn: 0.4, critters: [['crow', 4], ['deer', 1]], relics: [['arch', 2], ['pillar', 7], ['wall', 4]] },
+  moor: { ...MEADOW, grass: ['#7a5d63', 0.3], grove: 0.63, pines: 0.6, cottages: 1, landmark: false, rocks: 1.7, meadows: 16, flowers: ['#a98a9c', '#8f6f92', '#c2a3b4', '#85667c'], scrub: HEATHER, worn: 0.4, critters: [['crow', 4], ['deer', 2]], relics: [['stones', 9], ['cairn', 2], ['signpost', 1], ['log', 1]] },
+  camp: { ...MEADOW, grass: ['#6c6038', 0.24], dirt: ['#7a6248', 0.2], grove: 0.54, pines: 0.6, cottages: 0, landmark: false, pasture: false, meadows: 2, worn: 0.9, critters: [['crow', 3]], relics: [['campfire', 1], ['tent', 5], ['stores', 2], ['cart', 1], ['banner', 4], ['laundry', 1], ['signpost', 1], ['stump', 4]] },
 };
 
 export type Land = Look & { id: string; place: Place; site: PlaceLook; landmark: Landmark; dress: <T extends PixelCanvas>(pc: T) => T };
