@@ -41,7 +41,7 @@ export function paintSky(W: number, h: number, mood: Mood, seed: number, land: L
       return base - Math.max(0.12, v) * amp + (n(x / 5, 7) - 0.5) * 6;
     });
   };
-  const reach = Math.min(h * 0.5, 52);
+  const reach = Math.min(h * 0.62, 52 * land.site.peaks);
   const back = line(seed + 5, h - 8, reach, 74), front = line(seed + 6, h - 2, reach * 0.6, 46);
   const hills = (() => { const n = makeNoise(seed + 7); return Array.from({ length: W }, (_, x) => h - 7 - fbm(n, x / 34, 0.5, 2) * 12 - (Math.sin(x * 1.3) + Math.sin(x * 0.57)) * 0.9); })();
   const ridge = makeNoise(seed + 8);

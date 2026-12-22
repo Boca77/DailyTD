@@ -3,7 +3,8 @@
 // the castle and the HUD, so nothing hides the fight.
 import { fbm, makeNoise, rng, type PixelCanvas } from '../art/pixel';
 import { C } from '../art/palette';
-import type { Land } from '../art/lands';
+import type { Land, Relic } from '../art/lands';
+import { arch, banner, campfire, cart, pillar, scarecrow, shrineStone, standingStone, tent, wall, well } from '../art/relics';
 import { beehives, chapel, pumpkins, watchtower, woodpile } from '../art/landmarks';
 import { rock, tree, type TreeKind } from '../art/foliage';
 import { cottage, fence, haystack, lantern, log, reeds, stump, windmill } from '../art/props';
@@ -31,6 +32,8 @@ export type World = {
   shadows: Shadow[];
   /** ground that has to stay level: under buildings, pond and pasture */
   flat: Rect[];
+  /** ploughed land */
+  fields: Rect[];
 };
 
 type TreeArt = { imgs: Img[]; w: number; h: number; kind: TreeKind; /** one of the odd-coloured ones */ accent: boolean };
@@ -43,8 +46,12 @@ export type Scenery = {
   cottages: Built[]; landmark: Built; lantern: Built;
   /** what people keep outside in this season */
   yard: Img;
+  relics: Record<Relic, Built[]>;
+  shrine: Built;
   land: Land;
   fence: Img; haystack: Img; stump: Img; log: Img; reeds: Img[];
+  /** gives all picture memory back */
+  dispose: () => void;
 };
 
 /** Bend a tree: each row slides sideways more the higher it is above the roots. */
@@ -75,22 +82,23 @@ function veil(img: Img, colour: string, amount: number): Img {
 
 /** Paints every kind of tree, building and prop once. Yields between them. */
 export function* buildScenery(land: Land): Generator<void, Scenery> {
+  const kept: Img[] = [], keep = (img: Img): Img => { kept.push(img); return img; };
   const veiled = new Map<Img, Map<string, Img>>();
   const through = (img: Img, step: number, haze: string): Img => {
     if (step <= 0) return img;
     let set = veiled.get(img);
     if (!set) veiled.set(img, (set = new Map()));
     let out = set.get(haze + step);
-    if (!out) set.set(haze + step, (out = veil(img, haze, step * 0.085)));
+    if (!out) set.set(haze + step, (out = keep(veil(img, haze, step * 0.085))));
     return out;
   };
-  const flatImg = (pc: PixelCanvas) => toImage(land.dress(pc));
-  const lit = (pc: PixelCanvas & { emissive: PixelCanvas; lights: Built['lights'] }): Built => ({ img: flatImg(pc), glow: toImage(pc.emissive), lights: pc.lights, w: pc.w, h: pc.h });
+  const flatImg = (pc: PixelCanvas) => keep(toImage(land.dress(pc)));
+  const lit = (pc: PixelCanvas & { emissive: PixelCanvas; lights: Built['lights'] }): Built => ({ img: flatImg(pc), glow: keep(toImage(pc.emissive)), lights: pc.lights, w: pc.w, h: pc.h });
   const art = (shape: TreeKind, leaf: Leaf, seed: number, size: number): TreeArt => {
     const kind = land.bare && (shape === 'oak' || shape === 'tall') ? 'bare' : shape;
     const pc = tree(kind, land.leaves[leaf], seed, size);
     const img = toImage(pc);
-    return { imgs: SWAY.map((a) => bent(img, a)), w: pc.w, h: pc.h, kind, accent: leaf === 'leafAutumn' };
+    return { imgs: SWAY.map((a) => keep(bent(img, a))), w: pc.w, h: pc.h, kind, accent: leaf === 'leafAutumn' };
   };
   const all = function* (specs: [TreeKind, Leaf, number, number][]) {
     const out: TreeArt[] = [];
@@ -111,10 +119,23 @@ export function* buildScenery(land: Land): Generator<void, Scenery> {
   yield;
   houses.push(lit(cottage(2, land.roofs[1])));
   yield;
+  // only what this place needs is painted
+  const has = (k: Relic) => land.site.relics.some(([q]) => q === k), made = (k: Relic, list: () => (PixelCanvas & { emissive: PixelCanvas; lights: Built['lights'] })[]): Built[] => (has(k) ? list().map(lit) : []);
+  const arches = made('arch', () => [arch()]);
+  yield;
+  const tents = made('tent', () => [tent(1), tent(2), tent(3)]);
+  yield;
+  const relics: Scenery['relics'] = {
+    arch: arches, tent: tents, pillar: made('pillar', () => [pillar(1, 52), pillar(2, 30), pillar(3, 42), pillar(4, 20)]), wall: made('wall', () => [wall(5), wall(9)]),
+    stones: made('stones', () => [standingStone(3, 48), standingStone(5, 36), standingStone(8, 42)]), cart: made('cart', () => [cart()]), well: made('well', () => [well()]), scarecrow: made('scarecrow', () => [scarecrow()]),
+    campfire: made('campfire', () => [campfire()]), banner: made('banner', () => [banner(1), banner(3)]), crag: made('crag', () => [rock(11, 3.9), rock(12, 3.1), rock(13, 4.6)]),
+    log: [lit(log())], stump: [lit(stump())], reeds: made('reeds', () => [reeds(4), reeds(5), reeds(6)]), yard: [],
+  };
+  yield;
   const landmark = lit(land.landmark === 'windmill' ? windmill(land.snow ? C.thatch : undefined) : land.landmark === 'chapel' ? chapel() : watchtower());
   yield;
   return {
-    trees, far, landmark, land,
+    trees, far, landmark, land, relics, shrine: lit(shrineStone()),
     yard: flatImg({ summer: haystack, autumn: pumpkins, winter: woodpile, spring: beehives }[land.season]()),
     // leaves close to the eye, almost black against the lit field behind them
     front: [[31, 2.5], [32, 3.1], [33, 2]].map(([sd, size]) => veil(toImage(tree('bush', land.leaves.leafDeep, sd, size)), '#12161a', 0.5)),
@@ -124,6 +145,7 @@ export function* buildScenery(land: Land): Generator<void, Scenery> {
     lantern: lit(lantern()),
     fence: flatImg(fence(3)), haystack: flatImg(haystack()), stump: flatImg(stump()), log: flatImg(log()),
     reeds: [1, 2, 3].map((s) => flatImg(reeds(s))),
+    dispose: () => { for (const img of kept) { (img as HTMLCanvasElement).width = 0; (img as HTMLCanvasElement).height = 0; } kept.length = 0; veiled.clear(); },
   };
 }
 
@@ -132,7 +154,9 @@ export const PASTURE = { w: 100, h: 50 };
 
 export type Site = {
   seed: number; W: number; H: number; groundTop: number; haze: string;
-  gate: Pt; spots: Pt[]; road: Pt[]; roadHalf: number;
+  /** bridges with the direction of the road, the shrine's spot, and open water with the room around it */
+  bridges: (Pt & { dx: number; dy: number })[]; shrine: Pt | null; lake: (Pt & { r: number }) | null;
+  gate: Pt; castle: { half: number; up: number }; spots: Pt[]; road: Pt[]; roadHalf: number;
   distAt: (x: number, y: number) => number;
   /** steepness of the ground, 0 = level */
   slopeAt: (x: number, y: number) => number;
@@ -147,9 +171,9 @@ const hits = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b
 export function plantWorld(s: Site, art: Scenery): World {
   const { W, H, groundTop, gate, spots, roadHalf, distAt } = s;
   const r = rng(s.seed ^ 0x51f15e);
-  const props: Prop[] = [], ponds: Pond[] = [], shadows: Shadow[] = [], meadows: World['meadows'] = [];
+  const look = art.land.site, fields: Rect[] = [], props: Prop[] = [], ponds: Pond[] = [], shadows: Shadow[] = [], meadows: World['meadows'] = [];
   const taken: Rect[] = [];
-  const castleBox: Rect = { x: gate.x - 114, y: gate.y - 150, w: 228, h: 156 };
+  const castleBox: Rect = { x: gate.x - s.castle.half - 2, y: gate.y - s.castle.up + 36, w: s.castle.half * 2 + 4, h: s.castle.up - 30 };
   const bodies: Rect[] = spots.map((p) => ({ x: p.x - 20, y: p.y - 56, w: 40, h: 66 }));
 
   /** where defenders stand; a building may rise behind them but never cover this */
@@ -172,6 +196,7 @@ export function plantWorld(s: Site, art: Scenery): World {
       const p = { x: Math.round(lo + r() * (W - lo * 2)), y: Math.round(groundTop + 16 + r() * (H - groundTop - 22)) };
       const b = { x: p.x - w / 2, y: p.y - h, w, h: h + 4 };
       if (p.y < tall || hits(b, castleBox) || (loose ? feet : bodies).some((q) => hits(b, q)) || taken.some((q) => hits(b, q)) || (loose ? s.avoid : [...s.avoid, s.panel]).some((q) => hits(b, q)) || !roadClear(b, 5)) continue;
+      if (h > 60 && p.y < gate.y - 50 && Math.abs(p.x - gate.x) < s.castle.half + w / 2) continue; // nothing tall looks over the castle
       const cut = Math.max(0, w / 2 - p.x, p.x + w / 2 - W);
       const behind = loose ? bodies.filter((q) => hits(b, q)).length * 40 : 0;
       const steep = Math.max(...[-0.4, 0, 0.4].map((k) => s.slopeAt(p.x + w * k, p.y - 6))); // people build on level ground, and water lies flat
@@ -189,35 +214,66 @@ export function plantWorld(s: Site, art: Scenery): World {
     if (shadow) shadows.push({ x: p.x + img.width * 0.06, y: p.y - 1, rx: img.width * shadow, ry: Math.max(3, Math.min(9, img.width * shadow * 0.3)), dx: cast, dy: cast * 0.2 });
   };
 
+  // --- what belongs to the road itself
+  for (const b of s.bridges) for (const p of railing(b, roadHalf)) props.push(p);
+  if (s.shrine) { // on whichever side of its spot is farthest from the road
+    const { x, y } = s.shrine, sides = [[-18, -7], [18, -7], [0, -14], [-22, 5], [22, 5]].map(([a, b]) => ({ x: x + a, y: y + b }));
+    place(sides.reduce((a, b) => (distAt(b.x, b.y) > distAt(a.x, a.y) + 1 ? b : a)), art.shrine.img, 'thing', art.shrine, 0.4, 16);
+  }
+  const reedy = (q: Pond, n: number) => { for (let k = 0; k < n; k++) { const a = [2.6, 3.3, 3.9, 5.6, 0.3][k % 5] + (k > 4 ? 0.4 : 0), p = { x: Math.round(q.x + Math.cos(a) * q.rx * 1.05), y: Math.round(q.y + Math.sin(a) * q.ry * 1.05 + 4) }; if (distAt(p.x, p.y) > roadHalf + 9 && !feet.some((f) => hits(f, { x: p.x - 8, y: p.y - 24, w: 16, h: 26 }))) place(p, art.reeds[k % 3], 'thing', undefined, 0); } };
+  if (s.lake && s.lake.r > 24) {
+    const q = { x: s.lake.x, y: s.lake.y, rx: s.lake.r, ry: s.lake.r * 0.62 };
+    ponds.push(q); taken.push({ x: q.x - q.rx - 4, y: q.y - q.ry - 6, w: q.rx * 2 + 8, h: q.ry * 2 + 10 });
+    reedy(q, 5);
+  }
+
   // --- a hamlet: windmill, cottages, a pasture; and a pond in another clearing
   const lm = art.landmark, turning = art.land.landmark === 'windmill'; // sails need room beyond the picture
   const [lw, lh, lt] = turning ? [86, 120, 136] : [lm.w * 0.94, lm.h * 0.95, lm.h + 4];
-  const mill = site(lw, lh, null, undefined, 0.2, lt) ?? site(lw, lh, null, undefined, 0.2, lt, true) ?? site(lw, lh, null, undefined, 0.42, lm.h - 10, true);
+  for (let k = 0; k < look.fields; k++) {
+    const w = (100 + r() * 50) * (k > 1 ? 0.75 : 1), h = 38 + r() * 14, p = site(w, h, k ? fields[0] ?? null : null, undefined, 0.3, h, true);
+    if (p) fields.push({ x: Math.round(p.x - w / 2), y: Math.round(p.y - h), w: Math.round(w), h: Math.round(h) });
+  }
+  // tall buildings keep away from the castle, so that they never dwarf it
+  const apart = (p: Pt) => -Math.max(0, s.castle.half + 90 - Math.hypot(p.x - gate.x, (p.y - gate.y) * (p.y < gate.y ? 1 : 0.6))) * 1.2;
+  const mill = !look.landmark ? null : site(lw, lh, null, apart, 0.2, lt) ?? site(lw, lh, null, apart, 0.2, lt, true) ?? site(lw, lh, null, apart, 0.42, lm.h - 10, true);
   if (mill) place(mill, lm.img, turning ? 'windmill' : 'thing', lm, 0.36, 62);
   let home = mill;
-  for (const [k, c] of art.cottages.entries()) {
+  for (let k = 0; k < look.cottages; k++) {
+    const c = art.cottages[k % art.cottages.length];
     const p = site(c.w * 0.92, c.h * 0.95, home, undefined, 0.24) ?? (k ? null : site(c.w * 0.92, c.h * 0.95, home, undefined, 0.24, c.h, true));
     if (p) { place(p, c.img, 'cottage', c, 0.42, 44); home ??= p; }
   }
-  const pasture = site(PASTURE.w, PASTURE.h, home, undefined, 0.25);
+  const relic = (kind: Relic, n: number) => {
+    const pool = kind === 'yard' ? [{ img: art.yard, w: art.yard.width, h: art.yard.height, glow: null, lights: undefined }] : art.relics[kind];
+    for (let k = 0; k < n && pool.length; k++) {
+      const b = pool[k % pool.length], big = b.w > 40;
+      // camps and ruins keep together, loose things lie anywhere
+      const p = site(b.w + 4, b.h + 2, ['tent', 'pillar', 'wall', 'campfire', 'stones', 'well', 'cart', 'yard'].includes(kind) ? home : null, undefined, big ? 0.2 : 0);
+      if (!p) continue;
+      place(p, b.img, 'thing', b.glow ? (b as Built) : undefined, kind === 'reeds' ? 0 : 0.42, kind === 'reeds' ? 0 : b.h * 0.4);
+      if (['tent', 'campfire', 'arch', 'stones'].includes(kind)) home ??= p;
+      if (kind === 'yard') yards.push({ x: p.x - b.w / 2, y: p.y - b.h, w: b.w, h: b.h });
+    }
+  };
+  const yards: Rect[] = [], main = look.relics.filter(([k]) => ['arch', 'campfire', 'tent', 'well', 'stones', 'crag'].includes(k));
+  for (const [k, n] of main) relic(k, n);
+  const pasture = look.pasture ? site(PASTURE.w, PASTURE.h, home, undefined, 0.25) : null;
   if (pasture) {
     place({ x: pasture.x + 28, y: pasture.y - 24 }, art.haystack);
     place({ x: pasture.x - 20, y: pasture.y - 28 }, art.fence, 'thing', undefined, 0);
   }
-  const yards: Rect[] = [];
-  for (let k = 0; k < (art.land.season === 'summer' ? 0 : 2); k++) { const p = site(art.yard.width + 4, art.yard.height + 4, home); if (p) { place(p, art.yard); yards.push({ x: p.x - art.yard.width / 2, y: p.y - art.yard.height, w: art.yard.width, h: art.yard.height }); } }
-  const away = (p: Pt) => (home ? Math.min(160, Math.hypot(p.x - home.x, p.y - home.y)) : 0);
-  for (const [rx, ry] of [[54, 21], [40, 16], [26, 11]]) {
-    const p = site(rx * 2 + 14, ry * 2 + 14, null, away);
-    if (!p) continue;
+  const away = (p: Pt) => (look.ponds > 1 ? 0 : home ? Math.min(160, Math.hypot(p.x - home.x, p.y - home.y)) : 0);
+  const sizes = [[54, 21], [40, 16], [26, 11]];
+  for (let k = 0, at = 0; k < look.ponds - (s.lake || s.bridges.length ? 1 : 0) && at < 3; ) {
+    const [rx, ry] = sizes[at], p = site(rx * 2 + 14, ry * 2 + 14, null, away);
+    if (!p) { at++; continue; }
+    k++; if (k > 1) at = Math.max(at, 1);
     const q = { x: p.x, y: p.y - ry - 5, rx, ry };
     ponds.push(q);
-    for (const [k, a] of [2.6, 3.3, 3.9, 5.6, 0.3].entries()) place({ x: Math.round(q.x + Math.cos(a) * q.rx * 1.05), y: Math.round(q.y + Math.sin(a) * q.ry * 1.05 + 4) }, art.reeds[k % 3], 'thing', undefined, 0);
-    break;
+    reedy(q, look.ponds > 1 ? 9 : 5);
   }
-  for (const [img, n] of [[art.log, 2], [art.stump, 3]] as const) {
-    for (let k = 0; k < n; k++) { const p = site(img.width + 6, img.height + 2, null); if (p) place(p, img); }
-  }
+  for (const [k, n] of look.relics) if (!main.some(([q]) => q === k) && !(k === 'yard' && art.land.season === 'summer' && look.pasture && n < 3)) relic(k, n);
 
   const flat = [castleBox, ...taken];
 
@@ -234,6 +290,7 @@ export function plantWorld(s: Site, art: Scenery): World {
     const p = { x: Math.round(a.x - ((b.y - a.y) / len) * side * (roadHalf + 7)), y: Math.round(a.y + ((b.x - a.x) / len) * side * (roadHalf + 7)) };
     if (p.x < 6 || p.y < groundTop || p.x > W - 6 || p.y > H - 4 || distAt(p.x, p.y) < roadHalf + 4) continue;
     const post = { x: p.x - 8, y: p.y - 44, w: 16, h: 46 };
+    if (props.some((q) => q.kind === 'lantern' && Math.hypot(q.x - p.x, q.y - p.y) < 80) || s.bridges.some((b) => Math.hypot(b.x - p.x, b.y - p.y) < 40)) continue;
     if (bodies.some((q) => hits(post, q)) || yards.some((q) => hits(post, q)) || hits({ x: p.x - 4, y: p.y - 6, w: 8, h: 6 }, castleBox)) continue;
     along = 0;
     place(p, art.lantern.img, 'lantern', art.lantern, 0.12, 22);
@@ -262,7 +319,7 @@ export function plantWorld(s: Site, art: Scenery): World {
     shadows.push({ x: x + 2, y, rx: t.w * 0.3, ry: t.w * 0.1 });
   };
   // full-grown trees need a lot of room, so they choose their places first
-  const grown = art.trees.filter((t) => t.h > 84), want = Math.round((W * (H - groundTop)) / 14000);
+  const grown = art.trees.filter((t) => t.h > 84), want = Math.round(((W * (H - groundTop)) / 14000) * Math.min(1.25, (0.47 / look.grove) ** 3));
   const accent = art.land.accent;
   for (let k = 0; k < 500 && trees.length < want; k++) {
     const odd = r() < accent, pool = grown.filter((q) => q.accent === odd), t = pool[Math.floor(r() * pool.length)], x = Math.round(r() * W), y = Math.round(groundTop + 6 + r() * (H + 40 - groundTop));
@@ -275,13 +332,13 @@ export function plantWorld(s: Site, art: Scenery): World {
     const g = fbm(grove, x / 85, y / 70, 2);
     const rim = Math.max(0, 1 - Math.min(x, W - x) / 40) * 0.12;
     const roll = r(), pickRoll = r();
-    const inGrove = g + rim > 0.47;
-    if (roll > (inGrove ? 0.8 : 0.34)) continue;
+    const inGrove = g + rim > look.grove;
+    if (roll > (inGrove ? 0.8 : 0.34 * (0.47 / look.grove) ** 3)) continue;
     const bushy = r() < (inGrove ? 0.16 : 0.3);
     const sp = species(x / 60, y / 50);
     const pool = art.trees.filter((t) =>
       bushy ? t.kind === 'bush' && (!t.accent || pickRoll < 0.12 + accent)
-        : t.kind !== 'bush' && (pickRoll < accent ? t.accent : !t.accent && (sp < (art.land.bare ? 0.7 : 0.52) ? t.kind === 'pine' : t.kind !== 'pine')));
+        : t.kind !== 'bush' && (pickRoll < accent ? t.accent : !t.accent && (sp < (art.land.snow ? Math.max(0.7, look.pines) : look.pines) ? t.kind === 'pine' : t.kind !== 'pine')));
     // a full-grown tree if it fits, otherwise the tallest young one that does
     const first = pool[Math.floor(r() * pool.length)];
     const t = fits(first, x, y) ? first : pool.filter((q) => q.h < first.h).sort((a, b) => b.h - a.h).find((q) => fits(q, x, y));
@@ -307,18 +364,34 @@ export function plantWorld(s: Site, art: Scenery): World {
   }
 
   // --- rocks and flower meadows in what is left
-  for (let k = 0; k < Math.round((W * H) / 6500); k++) {
+  for (let k = 0; k < Math.round(((W * H) / 6500) * look.rocks); k++) {
     const img = art.rocks[Math.floor(r() * art.rocks.length)];
     const p = { x: Math.round(r() * W), y: Math.round(groundTop + 20 + r() * (H - groundTop - 20)) };
     const b = { x: p.x - img.width / 2, y: p.y - img.height, w: img.width, h: img.height };
     if (!roadClear(b, 3) || hits(b, castleBox) || taken.some((q) => hits(b, q)) || bodies.some((q) => hits(b, q)) || pondAt(ponds, p.x, p.y, 0) < 1.7) continue;
     place(p, img);
   }
-  for (let k = 0; k < 40 && meadows.length < (art.land.flowers.length ? 7 : 0); k++) {
+  for (let k = 0; k < look.meadows * 6 && meadows.length < (art.land.flowers.length ? look.meadows : 0); k++) {
     const p = { x: r() * W, y: groundTop + 25 + r() * (H - groundTop - 25), r: 14 + r() * 16 };
     if (hits({ x: p.x - 6, y: p.y - 6, w: 12, h: 12 }, castleBox) || trees.filter((q) => Math.hypot(q.x - p.x, q.y - p.y) < p.r).length > 1) continue;
     meadows.push(p);
   }
   props.sort((a, b) => a.y - b.y);
-  return { props, ponds, meadows, pasture, shadows, flat };
+  return { props, ponds, meadows, pasture, shadows, flat, fields };
+}
+
+/** Posts and beams along both sides of a bridge, in pieces, so that walkers pass between them. */
+function railing(b: Pt & { dx: number; dy: number }, half: number): Prop[] {
+  const out: Prop[] = [], step = 9;
+  for (const side of [-1, 1]) for (let a = -22; a <= 22; a += step) {
+    const at = (k: number) => ({ x: Math.round(b.x + b.dx * k - b.dy * side * (half + 1)), y: Math.round(b.y + b.dy * k + b.dx * side * (half + 1)) });
+    const p = at(a), q = at(Math.min(23, a + step)), x0 = Math.min(p.x, q.x), y0 = Math.max(p.y, q.y), cv = document.createElement('canvas');
+    cv.width = Math.abs(q.x - p.x) + 3; cv.height = Math.abs(q.y - p.y) + 14;
+    const g = cv.getContext('2d')!, top = (y: number) => y - y0 + cv.height - 2;
+    const n = Math.max(Math.abs(q.x - p.x), Math.abs(q.y - p.y), 1);
+    if (a + step <= 23) for (let k = 0; k <= n; k++) for (const [up, c] of [[10, C.wood[1]], [9, C.wood[3]], [5, C.wood[2]], [4, C.wood[4]]] as const) { g.fillStyle = c; g.fillRect(Math.round(p.x + ((q.x - p.x) * k) / n) - x0, Math.round(top(p.y + ((q.y - p.y) * k) / n)) - up, 2, 1); }
+    g.fillStyle = C.wood[2]; g.fillRect(p.x - x0, top(p.y) - 12, 2, 13); g.fillStyle = C.wood[4]; g.fillRect(p.x - x0 + 2, top(p.y) - 11, 1, 12); g.fillStyle = C.wood[0]; g.fillRect(p.x - x0, top(p.y) - 12, 2, 1);
+    out.push({ x: x0 + cv.width / 2, y: y0, imgs: [cv], phase: 0, kind: 'thing' });
+  }
+  return out;
 }

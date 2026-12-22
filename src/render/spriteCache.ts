@@ -57,6 +57,13 @@ export class Anim {
     for (let f = 0; f < this.count; f++) if (!this.made[f]) { this.made[f] = frameOf(this.paint(f)); return true; }
     return false;
   }
+  /** Give the picture memory back; the sprite must not be drawn again. */
+  dispose(): void {
+    const at = waiting.indexOf(this);
+    if (at >= 0) waiting.splice(at, 1);
+    for (const f of [...this.made, ...this.turned]) for (const img of [f?.img, f?.glow]) if (img instanceof HTMLCanvasElement) { img.width = 0; img.height = 0; }
+    this.made = []; this.turned = [];
+  }
 }
 
 /** Sprites with frames still to paint, most urgent first. */

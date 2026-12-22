@@ -1,13 +1,13 @@
 // The country a siege is fought in. Seasons and landmark buildings rotate separately
-// (4 and 3 long), so a pairing returns after 12 days and neighbouring days always differ.
-// Looks only: the road, the spots and the waves never depend on the land.
-import { PixelCanvas, makeNoise, type LitCanvas, type Ramp } from './pixel';
+// and the place (forest, marsh, village ...) is dealt on its own, see src/game/stage.ts.
+// Looks only: the rules know a place just by how hilly it is.
+import type { Landmark, Place } from '../game/stage';
+import { PixelCanvas, makeNoise, mix, type LitCanvas, type Ramp } from './pixel';
 import { C } from './palette';
 
 export const SEASONS = ['summer', 'autumn', 'winter', 'spring'] as const;
-export const LANDMARKS = ['windmill', 'chapel', 'watchtower'] as const;
+export type { Landmark, Place };
 export type Season = (typeof SEASONS)[number];
-export type Landmark = (typeof LANDMARKS)[number];
 type LeafKey = 'leafPine' | 'leafDeep' | 'leafGreen' | 'leafAutumn';
 
 export type Look = {
@@ -74,7 +74,37 @@ const LOOKS: Record<Season, Look> = {
 LOOKS.autumn.falling = [LOOKS.autumn.leaves.leafDeep, LOOKS.autumn.leaves.leafGreen, LOOKS.autumn.leaves.leafAutumn];
 LOOKS.spring.falling = [LOOKS.spring.leaves.leafAutumn];
 
-export type Land = Look & { id: string; landmark: Landmark; dress: <T extends PixelCanvas>(pc: T) => T };
+export type Relic = 'arch' | 'pillar' | 'wall' | 'stones' | 'tent' | 'cart' | 'well' | 'scarecrow' | 'campfire' | 'banner' | 'yard' | 'crag' | 'reeds' | 'log' | 'stump';
+/** How a place differs from open meadow. */
+export type PlaceLook = {
+  /** tints, with their strength */
+  grass?: [string, number]; dirt?: [string, number]; water?: [string, number];
+  /** share of the ground under trees (0.47 = meadow; higher is more open), and share of pines */
+  grove: number; pines: number;
+  /** most trees stand leafless */
+  dead?: boolean;
+  cottages: number; landmark: boolean; pasture: boolean; ponds: number; fields: number; lanterns: boolean;
+  /** compared with the meadow */
+  rocks: number; ledges: number; peaks: number;
+  meadows: number; flowers?: readonly string[]; scrub?: Ramp;
+  /** what stands about, in order of importance */
+  relics: [Relic, number][];
+};
+const MEADOW: PlaceLook = { grove: 0.47, pines: 0.52, cottages: 2, landmark: true, pasture: true, ponds: 1, fields: 0, lanterns: true, rocks: 1, ledges: 1, peaks: 1, meadows: 7, relics: [['yard', 2], ['log', 2], ['stump', 3]] };
+const HEATHER: Ramp = ['#c8a2b8', '#a87f9c', '#83607c', '#5f475d', '#423443', '#2b2630', '#19181d'];
+export const PLACE_LOOKS: Record<Place, PlaceLook> = {
+  meadow: MEADOW,
+  forest: { ...MEADOW, grass: ['#33502e', 0.22], grove: 0.42, pines: 0.68, cottages: 1, landmark: false, pasture: false, meadows: 3, relics: [['log', 4], ['stump', 6], ['stones', 2]] },
+  farmland: { ...MEADOW, grass: ['#b39a42', 0.16], grove: 0.58, pines: 0.2, fields: 5, rocks: 0.4, ledges: 0.5, relics: [['scarecrow', 2], ['cart', 1], ['yard', 3], ['stump', 1]] },
+  village: { ...MEADOW, grove: 0.57, pines: 0.35, cottages: 5, pasture: false, rocks: 0.4, ledges: 0.6, meadows: 5, relics: [['well', 1], ['cart', 2], ['yard', 4], ['log', 1]] },
+  marsh: { ...MEADOW, grass: ['#4b5a48', 0.42], dirt: ['#4e4336', 0.36], water: ['#4f6152', 0.62], grove: 0.53, pines: 0.3, dead: true, cottages: 0, landmark: false, pasture: false, ponds: 5, rocks: 0.5, ledges: 0.3, meadows: 2, relics: [['reeds', 18], ['log', 4], ['stump', 3]] },
+  pass: { ...MEADOW, grass: ['#70766c', 0.42], dirt: ['#97938b', 0.42], grove: 0.54, pines: 0.97, cottages: 0, pasture: false, ponds: 1, rocks: 3, ledges: 1.35, peaks: 1.7, meadows: 2, relics: [['crag', 7], ['log', 1], ['stump', 2]] },
+  ruins: { ...MEADOW, grass: ['#4c5c34', 0.2], grove: 0.52, cottages: 0, pasture: false, rocks: 1.6, meadows: 4, relics: [['arch', 2], ['pillar', 7], ['wall', 4]] },
+  moor: { ...MEADOW, grass: ['#7a5d63', 0.3], grove: 0.63, pines: 0.6, cottages: 1, landmark: false, rocks: 1.7, meadows: 16, flowers: ['#a98a9c', '#8f6f92', '#c2a3b4', '#85667c'], scrub: HEATHER, relics: [['stones', 9], ['log', 1]] },
+  camp: { ...MEADOW, grass: ['#6c6038', 0.24], dirt: ['#7a6248', 0.2], grove: 0.54, pines: 0.6, cottages: 0, landmark: false, pasture: false, meadows: 2, relics: [['campfire', 1], ['tent', 5], ['cart', 2], ['banner', 4], ['yard', 1], ['stump', 4]] },
+};
+
+export type Land = Look & { id: string; place: Place; site: PlaceLook; landmark: Landmark; dress: <T extends PixelCanvas>(pc: T) => T };
 
 /** Colours of ordinary art -> the same tone in this season. */
 function swaps(look: Look): Map<string, string> {
@@ -103,10 +133,14 @@ function settle(pc: PixelCanvas): void {
   }
 }
 
-export function landOf(season: Season, landmark: Landmark): Land {
-  const look = LOOKS[season], map = season === 'summer' ? null : swaps(look);
+export function landOf(season: Season, landmark: Landmark, place: Place = 'meadow'): Land {
+  const plain = LOOKS[season], site = PLACE_LOOKS[place];
+  // snow covers most of what makes the soil different
+  const tint = (ramp: Ramp, by?: [string, number]): Ramp => (by ? ramp.map((c, i) => mix(c, mix(by[0], i < 2 ? '#e8dcb8' : '#15181b', i < 2 ? 0.3 - i * 0.12 : Math.min(0.92, (i - 1) * 0.17)), by[1] * (plain.snow ? 0.3 : 1))) as unknown as Ramp : ramp);
+  const look: Look = { ...plain, grass: tint(plain.grass, site.grass), dirt: tint(plain.dirt, site.dirt), water: tint(plain.water, site.water), bare: plain.bare || !!site.dead, flowers: plain.flowers.length ? site.flowers ?? plain.flowers : [] };
+  const map = season === 'summer' && !site.grass ? null : swaps(look);
   return {
-    ...look, landmark, id: `${season} ${landmark}`,
+    ...look, landmark, place, site, id: `${season} ${landmark} ${place}`,
     dress: (pc) => {
       if (map) for (let i = 0; i < pc.data.length; i++) { const c = pc.data[i], n = c && map.get(c); if (n) pc.data[i] = n; }
       if (look.snow) settle(pc);
@@ -114,6 +148,3 @@ export function landOf(season: Season, landmark: Landmark): Land {
     },
   };
 }
-
-/** The land of the n-th daily siege (from 1); the same for every player. */
-export const landFor = (siege: number): Land => landOf(SEASONS[(siege - 1) % SEASONS.length], LANDMARKS[(siege - 1) % LANDMARKS.length]);

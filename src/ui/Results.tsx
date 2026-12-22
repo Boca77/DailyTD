@@ -10,6 +10,7 @@ type Props = {
   /** Free practice round that is not saved (temporary). */
   onReplay: () => void;
   practice: boolean;
+  shuffled: boolean; onShuffle: () => void; onToday: () => void;
 };
 
 function shareText(daily: Daily, record: DayRecord): string {
@@ -30,9 +31,9 @@ function shareText(daily: Daily, record: DayRecord): string {
   ].join('\n');
 }
 
-export function Results({ result, record, daily, triesLeft, onRetry, onReplay, practice }: Props) {
+export function Results({ result, record, daily, triesLeft, onRetry, onReplay, practice, shuffled, onShuffle, onToday }: Props) {
   const [copied, setCopied] = useState(false);
-  const heroicOpen = record.attempts.some((a) => a.won);
+  const heroicOpen = !shuffled && record.attempts.some((a) => a.won);
   const isBest = !practice && result.score >= record.best;
   const share = async () => {
     const text = shareText(daily, record);
@@ -60,7 +61,10 @@ export function Results({ result, record, daily, triesLeft, onRetry, onReplay, p
           {practice ? 'Practice round · not counted' : isBest ? '★ New best today' : `Best today: ${record.best.toLocaleString()}`}
         </div>
         <div className="scroll-actions">
-          {triesLeft > 0 ? (
+          {shuffled ? <>
+            <button className="action" onClick={onShuffle}>Shuffle stage</button>
+            <button className="action ghost" onClick={onToday}>Today's siege</button>
+          </> : triesLeft > 0 ? (
             <>
               {heroicOpen && (
                 <>
@@ -76,7 +80,7 @@ export function Results({ result, record, daily, triesLeft, onRetry, onReplay, p
           <button className="action ghost" onClick={onReplay} title="Play again for practice. Does not use a try or change your best.">
             ↻ Replay
           </button>
-          {record.attempts.length > 0 && (
+          {!shuffled && record.attempts.length > 0 && (
             <button className="action ghost" onClick={share}>{copied ? 'Copied!' : 'Share'}</button>
           )}
         </div>

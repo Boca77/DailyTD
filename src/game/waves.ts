@@ -1,5 +1,6 @@
 import { rng } from '../art/pixel';
 import { ENEMIES, HEROIC, TRAITS, WARLORD_WAVE, WAVE_COUNT, type EnemyType, type Look, type Trait } from './config';
+import { CHOOSES, type Shape } from './stage';
 import { PLAIN, type Twist } from './twists';
 
 export type Spawn = { type: EnemyType; look: Look; trait: Trait | null; delay: number };
@@ -62,6 +63,21 @@ export function generateWaves(seed: number, twist: Twist = PLAIN): Wave[] {
     waves.push({ spawns });
   }
   return waves;
+}
+
+/** Which roads each wave walks on. Where they split only for a while, every wave uses them all. */
+export function planLanes(seed: number, shape: Shape, lanes: number, waves: number): number[][] {
+  const r = rng(seed ^ 0x1a4e5), all = Array.from({ length: lanes }, (_, i) => i);
+  let last = -1;
+  return Array.from({ length: waves }, (_, w) => {
+    if (lanes === 1 || shape === 'shortcut') return all;
+    if (!CHOOSES.includes(shape)) return w ? all : [Math.floor(r() * lanes)]; // the first wave keeps to one arm
+    const many = w < 2 ? 1 : w === WAVE_COUNT - 1 ? lanes : 1 + Math.floor(r() * r() * 1.8 * lanes);
+    if (many >= lanes) { last = -1; return all; }
+    const first = [...all].filter((l) => l !== last)[Math.floor(r() * (last < 0 ? lanes : lanes - 1))]; // rarely the same road twice
+    last = many === 1 ? first : -1;
+    return many === 1 ? [first] : all.filter((l) => l !== first);
+  });
 }
 
 export type WaveGroup = { type: EnemyType; trait: Trait | null; look: Look; count: number };

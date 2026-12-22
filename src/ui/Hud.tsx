@@ -1,11 +1,12 @@
 import type { Snapshot } from '../game/game';
 import { KEEP_HP } from '../game/config';
-import type { Twist } from '../game/twists';
+import type { Stage } from '../game/stage';
+import { ShuffleIcon } from './Shuffle';
 
-type Props = { sound: { on: boolean; toggle: () => void }; snap: Snapshot; triesLeft: number; siege: number; twist: Twist };
+type Props = { sound: { on: boolean; toggle: () => void }; snap: Snapshot; triesLeft: number; siege: number; stage: Stage; shuffled: number | null; onShuffle: () => void };
 
-export function Hud({ sound, snap, triesLeft, siege, twist }: Props) {
-  const inGame = snap.phase !== 'ready';
+export function Hud({ sound, snap, triesLeft, siege, stage, shuffled, onShuffle }: Props) {
+  const inGame = snap.phase !== 'ready', { twist } = stage;
   return (
     <div className="hud" onPointerDown={(e) => e.stopPropagation()}>
       <div className="panel">
@@ -19,9 +20,10 @@ export function Hud({ sound, snap, triesLeft, siege, twist }: Props) {
           ))}
         </div>
         <span className="hud-sub">
-          {snap.heroic ? 'Heroic' : 'Siege'} #{siege}
+          {shuffled !== null ? 'Practice' : `${snap.heroic ? 'Heroic' : 'Siege'} #${siege}`}
           {inGame && <> · Wave {Math.min(snap.wave + 1, snap.waveCount)}/{snap.waveCount}</>}
         </span>
+        {inGame && <span className="hud-sub place">{stage.name}</span>}
         {inGame && twist.name && <span className="hud-sub twist" title={twist.text}>{twist.name}</span>}
         {inGame && (
           <span className={`keep-hp ${snap.hp <= 5 ? 'low' : ''}`}>
@@ -40,6 +42,7 @@ export function Hud({ sound, snap, triesLeft, siege, twist }: Props) {
             {sound.on ? <path fill="currentColor" d="M8 4h1v3H8zM10 2h1v1h1v5h-1v1h-1V8h1V3h-1z" /> : <path fill="#c8603c" d="M8 3h1v1H8zM9 4h1v1H9zM10 5h1v1h-1zM11 6h1v1h-1zM11 3h1v1h-1zM10 4h1v1h-1zM9 6h1v1H9zM8 7h1v1H8z" />}
           </svg>
         </button>
+        {(shuffled !== null || !inGame || snap.result) && <button className="sound" onClick={onShuffle} aria-label="Shuffle the stage" title="Shuffle the stage (free practice)"><ShuffleIcon /></button>}
       </div>
     </div>
   );

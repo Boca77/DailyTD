@@ -1,13 +1,14 @@
-// Headless balance check: plays today's (or a given) siege with a simple bot.
+// Headless balance check: plays a shuffled stage with a simple bot.
 // Usage: tsx scripts/simulate.ts [seed] [strategy]
 import { Game } from '../src/game/game';
+import { randomStage } from '../src/game/stage';
 import { DEFENDERS, type DefType } from '../src/game/config';
 
 const seed = Number(process.argv[2] ?? 12345);
 const strategy = process.argv[3] ?? 'mixed';
-const g = new Game(seed);
+const g = new Game(randomStage(seed));
 g.startAttempt();
-console.log(`seed ${seed}: ${g.layout.spots.length} spots, path ${Math.round(g.layout.total)}px, waves`, g.waves.map((w) => w.spawns.length).join(','));
+console.log(`seed ${seed}: ${g.layout.spots.length} spots, road ${g.layout.lanes.map((l) => Math.round(l.total)).join('/')}px, waves`, g.waves.map((w) => w.spawns.length).join(','));
 const order: DefType[] = strategy === 'archers' ? ['archer'] : ['archer', 'icewizard', 'mage', 'archer'];
 let k = 0;
 const spend = () => {

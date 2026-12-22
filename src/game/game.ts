@@ -5,10 +5,11 @@ import {
   AURA, HEROIC, HILL, KNIGHT, CURSE, CYCLOPS_STUN, DEFENDERS, DRAGON_FIRE, ENEMIES, FREEZE_REST, KEEP_HP, MIN_DAMAGE, OIL, PACK, PLATE_ARMOR, SELL_REFUND, SPRINT, SPLASH_SHARE, START_GOLD, WAVE_COUNT, toughness, waveGold,
   type DefLevel, type DefType, type EnemyType, type Look, type Trait,
 } from './config';
-import { PLAIN, type Twist } from './twists';
+import { CHOOSES, SHAPES, SHRINE_DMG, TAR_BURN, type Stage } from './stage';
+import type { Twist } from './twists';
 import { generateOffers, type Boon } from './boons';
-import { generateLayout, gradeAt, pointOnPath, type Layout } from './layout';
-import { generateWaves, type Spawn, type Wave } from './waves';
+import { generateLayout, gradeAt, meetsAt, paceAt, pointOnPath, type Layout } from './layout';
+import { generateWaves, planLanes, type Spawn, type Wave } from './waves';
 
 export type Phase = 'ready' | 'build' | 'wave' | 'won' | 'lost';
 
@@ -24,7 +25,7 @@ const MUZZLE_Z: Record<DefType, number> = { archer: 32, mage: 44, icewizard: 48,
 const CHEST_Z: Record<EnemyType, number> = { goblin: 14, orc: 20, cyclops: 30, warlord: 28, dragon: FLY_Z + 6 };
 
 export type Enemy = {
-  id: number; type: EnemyType; s: number; hp: number; maxHp: number;
+  id: number; type: EnemyType; /** the road it walks on, and how far it has come */ lane: number; s: number; hp: number; maxHp: number;
   x: number; y: number;
   /** walking direction on the map */
   dx: number; dy: number; flying: boolean;
@@ -49,7 +50,7 @@ export type Defender = {
   dx: number; dy: number; attackUntil: number; stunUntil: number;
   invested: number; offset: number;
   /** knights: their post on the road, health, and until when they rest at their spot */
-  post: { x: number; y: number; s: number }; hp: number; restUntil: number;
+  post: { x: number; y: number; /** how far along each road the post is, null for roads that pass elsewhere */ at: (number | null)[] }; hp: number; restUntil: number;
 };
 export type Shot = {
   id: number; kind: 'sword' | 'arrow' | 'magicBolt' | 'iceShard' | 'fireball' | 'pot';
@@ -100,7 +101,7 @@ export class Game {
   /** how much bigger the next wave is */
   private more = 0;
   phase: Phase = 'ready';
-  gold = START_GOLD;
+  gold: number;
   hp = KEEP_HP;
   score = 0;
   /** index of the current (or next) wave */
@@ -120,17 +121,37 @@ export class Game {
   result: Result | null = null;
   selectedSpot: number | null = null;
 
-  private queue: (Spawn & { at: number })[] = [];
+  private queue: (Spawn & { at: number; lane: number })[] = [];
   private nextId = 1;
   private version = 0;
   private snap: Snapshot | null = null;
   private listeners = new Set<() => void>();
   onFinish: ((r: Result) => void) | null = null;
 
-  constructor(seed: number, readonly twist: Twist = PLAIN) {
-    this.layout = generateLayout(seed);
-    this.waves = generateWaves(seed, twist);
-    this.offers = generateOffers(seed, this.waves.length);
+  readonly twist: Twist;
+  /** the roads each wave uses */
+  private readonly plan: number[][];
+
+  constructor(readonly stage: Stage) {
+    this.twist = stage.twist;
+    this.gold = this.purse;
+    this.layout = generateLayout(stage);
+    this.waves = generateWaves(stage.seed, stage.twist);
+    this.plan = planLanes(stage.seed, stage.shape, this.layout.lanes.length, this.waves.length);
+    this.offers = generateOffers(stage.seed, this.waves.length);
+  }
+
+  /** The roads a wave uses, when the player should be told; otherwise null. */
+  roadsOf(wave: number): number[] | null {
+    const use = this.plan[wave];
+    return use && (CHOOSES.includes(this.stage.shape) || use.length < this.layout.lanes.length) ? use : null;
+  }
+
+  /** The road the n-th enemy of a wave takes. */
+  laneOf(wave: number, n: number, type: EnemyType): number {
+    if (this.stage.shape === 'shortcut') return type === 'goblin' ? 1 : 0;
+    const use = this.plan[wave];
+    return use[n % use.length];
   }
 
   // ---------------------------------------------------------------- UI plumbing
@@ -184,6 +205,8 @@ export class Game {
     return { spawns: every ? spawns.flatMap((s, i) => (i % every === every - 1 && ENEMIES[s.type].cost ? [s, { ...s, delay: s.delay * 0.6 }] : [s])) : spawns };
   }
 
+  private get purse(): number { return (this.twist.startGold ?? START_GOLD) + (SHAPES[this.stage.shape].purse ?? 0); }
+
   /** Fresh attempt on the same daily map. */
   startAttempt(heroic = false): void {
     this.heroic = heroic;
@@ -193,7 +216,7 @@ export class Game {
     this.lostHearts = 0;
     this.more = 0;
     this.phase = 'build';
-    this.gold = this.twist.startGold ?? START_GOLD;
+    this.gold = this.purse;
     this.hp = KEEP_HP;
     this.score = 0;
     this.wave = 0;
@@ -217,7 +240,7 @@ export class Game {
     this.phase = 'wave';
     this.guard = this.sum((b) => b.guard);
     let at = this.time;
-    this.queue = this.upcoming().spawns.map((s) => ({ ...s, at: (at += s.delay) }));
+    this.queue = this.upcoming().spawns.map((s, i) => ({ ...s, lane: this.laneOf(this.wave, i, s.type), at: (at += s.delay) }));
     this.more = 0;
     for (const d of this.defenders) { d.hp = this.stats(d).hp ?? 0; d.restUntil = Math.min(d.restUntil, this.time); }
     this.changed();
@@ -256,7 +279,7 @@ export class Game {
   private workOut(type: DefType, level: 0 | 1 | 2, path: 0 | 1, spot: number): DefLevel {
     const spec = DEFENDERS[type], lv = level === 2 ? spec.paths[path] : spec.levels[level], high = this.layout.high[spot] && type !== 'knight';
     const far = type === 'knight' ? 1 : (this.twist.range ?? 1) * this.times((b) => b.range) * (high ? HILL.range : 1);
-    const dmg = lv.dmg * this.times((b) => b.dmg?.[type]) * (high ? this.times((b) => b.highDmg) : 1);
+    const dmg = lv.dmg * (spot === this.layout.shrine && type !== 'knight' ? SHRINE_DMG : 1) * this.times((b) => b.dmg?.[type]) * (high ? this.times((b) => b.highDmg) : 1);
     return {
       ...lv, range: Math.round(lv.range * far), dmg: Math.round(dmg * 10) / 10, cooldown: lv.cooldown * this.times((b) => b.cooldown?.[type]),
       slowMs: (lv.slowMs ?? 0) * (this.twist.slowMs ?? 1) * this.times((b) => b.slowMs), hp: lv.hp && Math.round(lv.hp * this.times((b) => b.knightHp)),
@@ -297,7 +320,7 @@ export class Game {
   place(spot: number, type: DefType): boolean {
     const cost = this.heroCost(type);
     if (!this.canAct() || this.defenderAt(spot) || this.gold < cost) return false;
-    const p = this.layout.spots[spot], post = this.postOf(p), road = pointOnPath(this.layout, post.s);
+    const p = this.layout.spots[spot], post = this.postOf(p), lane = post.at.findIndex((s) => s !== null), road = pointOnPath(this.layout.lanes[lane], post.at[lane]!);
     this.gold -= cost;
     this.defenders.push({
       id: this.nextId++, spot, type, level: 0, path: 0, x: p.x, y: p.y, cd: 300, ...(type === 'knight' ? { dx: -road[2], dy: -road[3] } : this.towardRoad(p)),
@@ -311,9 +334,8 @@ export class Game {
 
   /** Where a knight of this spot stands on the road. */
   postOf(p: { x: number; y: number }): Defender['post'] {
-    let at = 0, bestD = Infinity;
-    this.layout.path.forEach((q, i) => { const d = Math.hypot(q.x - p.x, q.y - p.y); if (d < bestD) { bestD = d; at = i; } });
-    return { ...this.layout.path[at], s: this.layout.pathLen[at] };
+    const at = this.onRoad(p.x, p.y, Infinity)!;
+    return { ...at, at: this.layout.lanes.map((l) => meetsAt(l, at)) };
   }
 
   /** Direction from a spot to the nearest piece of road. */
@@ -391,10 +413,10 @@ export class Game {
 
     // spawns
     while (this.queue.length && this.queue[0].at <= t) {
-      const { type, look, trait } = this.queue.shift()!;
-      const spec = ENEMIES[type], hp = Math.round(spec.hp * (type === 'dragon' ? this.twist.dragonHp ?? 1 : toughness(this.wave)));
+      const { type, look, trait, lane } = this.queue.shift()!;
+      const spec = ENEMIES[type], hp = Math.round(spec.hp * (type === 'dragon' ? this.twist.dragonHp ?? 1 : toughness(this.wave) * this.layout.might));
       const e: Enemy = {
-        id: this.nextId++, type, s: 0, hp, maxHp: hp, x: 0, y: 0, dx: 0, dy: -1, flying: spec.flying,
+        id: this.nextId++, type, lane, s: 0, hp, maxHp: hp, x: 0, y: 0, dx: 0, dy: -1, flying: spec.flying,
         slowUntil: 0, slowAmt: 0, nextAbility: t + 2500, offset: (this.nextId * 397) % 1000, hitUntil: 0,
         look, trait, plated: trait === 'plate', sprintUntil: 0, frozenUntil: 0, curseUntil: 0, urged: false, shielded: false, heldBy: 0,
       };
@@ -412,7 +434,7 @@ export class Game {
       e.shielded = !e.flying && e.type !== 'warlord' && lords.some((q) => Math.hypot(q.x - e.x, q.y - e.y) < AURA.radius);
       if (t < e.frozenUntil) continue;
       const pace = (t < e.slowUntil ? 1 - e.slowAmt : 1) * (e.urged ? PACK.speed : 1) * (t < e.sprintUntil ? SPRINT.speed : 1);
-      const hill = e.flying ? 1 : caltrops * Math.max(0.7, Math.min(1.3, 1 - gradeAt(this.layout, e.s) * HILL.climb));
+      const road = this.layout.lanes[e.lane], hill = e.flying ? 1 : caltrops * Math.max(0.7, Math.min(1.3, 1 - gradeAt(road, e.s) * HILL.climb)) * paceAt(road, e.s);
       if (!e.heldBy) e.s += (ENEMIES[e.type].speed * (this.twist.speed?.[e.type] ?? 1) * pace * hill * dt) / 1000;
       this.placeEnemy(e);
       if (e.type === 'cyclops' && t >= e.nextAbility) {
@@ -460,7 +482,7 @@ export class Game {
       const spec = DEFENDERS[d.type], lv = this.stats(d);
       if (d.type === 'knight') { this.strike(d, lv); continue; }
       const seen = this.enemies.filter((e) => (!e.flying || spec.hitsAir) && Math.hypot(e.x - d.x, e.y - d.y) <= lv.range)
-        .map((e) => ({ e, k: e.s / this.travel(e) })).sort((a, b) => b.k - a.k);
+        .map((e) => ({ e, k: this.left(e) })).sort((a, b) => a.k - b.k);
       if (!seen.length) continue;
       // aim at whoever is furthest along
       const first = seen[0].e;
@@ -506,7 +528,7 @@ export class Game {
       }
       if (s.kind === 'pot') {
         this.effect({ kind: 'oil', x: s.tx, y: s.ty, z: 0, color: '#ff8030' });
-        this.fires.push({ id: this.nextId++, x: s.tx, y: s.ty, r: this.oilRadius, t0: t, until: t + OIL.ms * (this.twist.oilMs ?? 1) });
+        this.fires.push({ id: this.nextId++, x: s.tx, y: s.ty, r: this.oilRadius, t0: t, until: t + OIL.ms * (this.twist.oilMs ?? 1) * (this.layout.zones.some((z) => z.kind === 'tar' && Math.hypot(z.x - s.tx, z.y - s.ty) < z.r) ? TAR_BURN : 1) });
         for (const e of this.enemies) if (!e.flying && Math.hypot(e.x - s.tx, e.y - s.ty) <= this.oilRadius) this.hurt(e, OIL.dmg, true, 0);
         continue;
       }
@@ -584,10 +606,11 @@ export class Game {
       const lv = this.stats(d), full = lv.hp!; // everyone he holds stops where they met him
       let held = this.enemies.filter((e) => e.heldBy === d.id).length, worn = 0;
       for (const e of this.enemies) {
-        if (held >= lv.block! || e.flying || e.heldBy) continue;
+        const post = d.post.at[e.lane];
+        if (held >= lv.block! || e.flying || e.heldBy || post === null) continue;
         // they line up in front of him, big ones a step further off
         const gap = (e.type === 'cyclops' || e.type === 'warlord' ? 22 : 13) + Math.floor(held / 2) * 7;
-        if (e.s >= d.post.s - gap && e.s <= d.post.s + 6) { e.heldBy = d.id; held++; }
+        if (e.s >= post - gap && e.s <= post + 6) { e.heldBy = d.id; held++; }
       }
       for (const e of this.enemies) if (e.heldBy === d.id && t >= e.frozenUntil) worn += ENEMIES[e.type].melee * (this.wave > 5 ? 1 + 0.08 * (this.wave - 5) : 1);
       d.hp = Math.min(full, d.hp + ((held ? -worn : full * KNIGHT.heal) * dt) / 1000);
@@ -623,9 +646,11 @@ export class Game {
     if (e.trait === 'sprint') e.sprintUntil = this.time + SPRINT.ms;
   }
 
+  /** How far an enemy still has to go. */
+  left(e: Enemy): number { return this.travel(e) - e.s; }
   /** How far this enemy travels before reaching the keep. */
   private travel(e: Enemy): number {
-    if (!e.flying) return this.layout.total;
+    if (!e.flying) return this.layout.lanes[e.lane].total;
     const f = this.layout.flyFrom, g = this.layout.gate;
     return Math.hypot(g.x - f.x, g.y - 10 - f.y);
   }
@@ -639,7 +664,7 @@ export class Game {
       e.dx = g.x - f.x; e.dy = g.y - f.y;
       return;
     }
-    [e.x, e.y, e.dx, e.dy] = pointOnPath(this.layout, e.s);
+    [e.x, e.y, e.dx, e.dy] = pointOnPath(this.layout.lanes[e.lane], e.s);
   }
 
   private finish(won: boolean): void {

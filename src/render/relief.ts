@@ -13,7 +13,7 @@ export class Relief {
   /** most the ground is raised anywhere */
   readonly top: number;
 
-  constructor(hills: Hill[], readonly W: number, readonly H: number, groundTop: number, gate: Pt) {
+  constructor(hills: Hill[], readonly W: number, readonly H: number, groundTop: number, gate: Pt, castleHalf: number) {
     this.top = Math.ceil(Math.max(0, ...hills.map((q) => q.h)) * 1.4) + 4;
     this.w = Math.ceil(W / G) + 2;
     const rows = Math.ceil((H + this.top) / G) + 3;
@@ -23,7 +23,7 @@ export class Relief {
       let h = 0;
       for (const q of hills) h += q.h * Math.exp(-((x - q.x) ** 2 + (y - q.y) ** 2) / (q.r * q.r));
       // level at the horizon and around the castle
-      const far = ease((y - groundTop - 6) / 60), castle = ease((Math.hypot((x - gate.x) / 1.5, y - gate.y + 20) - 62) / 60);
+      const far = ease((y - groundTop - 6) / 60), castle = ease((Math.hypot((x - gate.x) / 1.5, y - gate.y + 20) - castleHalf * 0.55) / 60);
       this.field[j * this.w + k] = h * far * castle;
     }
   }

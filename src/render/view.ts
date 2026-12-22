@@ -1,29 +1,29 @@
 // How the map is turned and zoomed to fill the screen.
 // Tall screens show it upright. Wide screens show the same map turned a quarter turn,
-// so the road runs left to right and everything can be drawn much larger.
+// so the road runs sideways, to a castle on the right or the left, and everything can be
+// drawn much larger.
 // Distances are identical either way, so the siege stays the same for everyone.
-import { WORLD_H, type Layout, type Pt } from '../game/layout';
+import { WORLD_H, WORLD_W, type Layout, type Pt } from '../game/layout';
+import { CASTLES } from '../game/stage';
 
-export type Orientation = 'tall' | 'wide';
+/** 'wide' has the castle on the right, 'left' is its mirror image */
+export type Orientation = 'tall' | 'wide' | 'left';
 
 export function toView(o: Orientation, p: Pt): Pt {
-  return o === 'tall' ? { x: p.x, y: p.y } : { x: WORLD_H - p.y, y: p.x };
+  return o === 'tall' ? { x: p.x, y: p.y } : { x: o === 'left' ? p.y : WORLD_H - p.y, y: p.x };
 }
 
-/** Sideways part of a map direction as seen on screen: < 0 faces left. */
-export function viewDx(o: Orientation, dx: number, dy: number): number {
-  return o === 'tall' ? dx : -dy;
+/** A map direction as seen on screen. */
+export function toViewDir(o: Orientation, dx: number, dy: number): { dx: number; dy: number } {
+  return o === 'tall' ? { dx, dy } : { dx: o === 'left' ? dy : -dy, dy: dx };
 }
 
 /** CSS px covered by the HUD, kept clear of the battlefield. */
 export type Insets = { top: number; bottom: number };
-export const INSETS: Record<Orientation, Insets> = { tall: { top: 60, bottom: 70 }, wide: { top: 30, bottom: 14 } };
+export const INSETS: Record<Orientation, Insets> = { tall: { top: 60, bottom: 70 }, wide: { top: 30, bottom: 14 }, left: { top: 30, bottom: 14 } };
 
 /** Room a standing character needs around its feet. */
 const BODY = { side: 22, up: 58, down: 10 };
-/** Castle extent around the gate's road position. */
-const CASTLE_BOX = { side: 112, up: 186, down: 12 };
-
 export type Camera = {
   orientation: Orientation;
   /** CSS px per world px */
@@ -44,8 +44,11 @@ function bounds(l: Layout, o: Orientation) {
   };
   for (const s of l.spots) add(toView(o, s), BODY.side, BODY.up, BODY.down);
   const lastSpot = Math.max(...l.spots.map((s) => s.y));
-  for (const p of l.path) if (p.y < lastSpot) add(toView(o, p), 18, 40, 14);
-  add(toView(o, l.gate), CASTLE_BOX.side, CASTLE_BOX.up, CASTLE_BOX.down);
+  // side roads may run off the edge
+  for (const p of l.path) if (p.y < lastSpot && p.x > 0 && p.x < WORLD_W - 34) add(toView(o, p), 18, 40, 14);
+  const castle = CASTLES[l.castle];
+  add(toView(o, l.gate), castle.half, castle.up, 12);
+  if (o === 'left') x0 = Math.min(x0, 32); else if (o === 'wide') x1 = Math.max(x1, WORLD_H - 32); // land beyond a castle that stands further in
   return { x0, y0, x1, y1 };
 }
 
@@ -55,7 +58,7 @@ export function fitCamera(l: Layout, cssW: number, cssH: number): Camera {
     const s = Math.min(cssW / (b.x1 - b.x0), (cssH - ins.top - ins.bottom) / (b.y1 - b.y0));
     return { o, b, ins, s };
   };
-  const tall = fit('tall'), wide = fit('wide');
+  const tall = fit('tall'), wide = fit(l.left ? 'left' : 'wide');
   const { o, b, ins, s } = wide.s > tall.s ? wide : tall;
   const scale = Math.max(0.5, Math.min(6, s));
   const W = Math.ceil(cssW / scale), H = Math.ceil(cssH / scale);

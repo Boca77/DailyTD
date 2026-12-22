@@ -11,6 +11,7 @@ const has = (g: Game, f: (type: keyof typeof DEFENDERS) => boolean) => g.defende
 const TIPS: Rule[] = [
   { id: 'place', text: 'Tap a glowing spot to place a hero', when: (g) => g.phase === 'build' && g.wave === 0 && !g.defenders.length },
   { id: 'high', text: 'Two gold chevrons mark high ground. Heroes there reach farther', when: (g) => g.phase === 'build' && g.wave === 0 && g.defenders.length > 0 },
+  { id: 'roads', text: 'Red arrows show which road the next wave takes', when: (g) => g.phase === 'build' && g.defenders.length > 0 && !!g.roadsOf(g.wave) },
   { id: 'oil', text: 'When a crowd comes: tap Oil, then tap the road', when: (g) => g.phase === 'wave' && g.oilCd <= 0 && !g.aiming },
   { id: 'train', text: 'Tap a hero to train them. The third level is a choice of two', when: (g) => g.phase === 'build' && g.wave === 1 },
   { id: 'knight', text: 'A knight holds enemies on the road, so the others get more time to shoot', when: (g) => g.phase === 'build' && g.wave === 2 && !has(g, (t) => t === 'knight') },

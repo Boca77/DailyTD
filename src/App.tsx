@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { KingdomScene, type Mood } from './render/kingdomScene';
-import { LANDMARKS, SEASONS, landFor, landOf, type Land } from './art/lands';
+import { SEASONS, landOf } from './art/lands';
 import { Game } from './game/game';
-import { PLAIN, TWISTS, twistFor, type Twist } from './game/twists';
+import { FEATURES, PLACES, SEATS, SHAPES, dailyStage, findTwist, randomStage, withParts, type Stage } from './game/stage';
 import { today } from './game/daily';
 import { TRIES_PER_DAY } from './game/config';
 import { beginAttempt, finishAttempt, loadDay, type DayRecord } from './game/storage';
@@ -23,26 +23,35 @@ function currentMood(): Mood {
   return h >= 6 && h < 17 ? 'day' : h >= 17 && h < 20 ? 'dusk' : 'night';
 }
 
-/** The day's land; ?season= and ?landmark= show another one. */
-function currentLand(siege: number): Land {
-  const q = new URLSearchParams(window.location.search), day = landFor(siege);
-  return landOf(SEASONS.find((s) => s === q.get('season')) ?? day.season, LANDMARKS.find((l) => l === q.get('landmark')) ?? day.landmark);
+/** The number in ?stage=123, which opens one particular shuffled stage. */
+function askedStage(): number | null {
+  const n = Number(new URLSearchParams(window.location.search).get('stage') ?? NaN);
+  return Number.isInteger(n) && n > 0 && n < STAGES ? n : null;
 }
+/** Shuffled stages are numbered below this. */
+const STAGES = 100000;
 
-/** The day's extra rule; ?twist= shows another one. */
-function currentTwist(siege: number): Twist {
-  const q = import.meta.env.DEV ? new URLSearchParams(window.location.search).get('twist') : null;
-  return [PLAIN, ...TWISTS].find((t) => t.id === q) ?? twistFor(siege, landFor(siege).season);
+/** For looking at things: ?season= and ?landmark= change the looks; while developing also ?shape= ?place= ?feature= ?twist=. */
+function preview(s: Stage): Stage {
+  const q = new URLSearchParams(window.location.search), pick = <T extends string>(k: string, all: readonly T[]): T | undefined => all.find((v) => v === q.get(k));
+  const swap: Parameters<typeof withParts>[1] = { season: pick('season', SEASONS) ?? s.season, landmark: pick('landmark', ['windmill', 'chapel', 'watchtower'] as const) ?? s.landmark };
+  if (import.meta.env.DEV) Object.assign(swap, {
+    seat: SEATS[Number(q.get('seat') || NaN)] ?? s.seat, left: q.get('left') ? q.get('left') === '1' : s.left,
+    shape: pick('shape', Object.keys(SHAPES)) ?? s.shape, place: pick('place', Object.keys(PLACES)) ?? s.place, feature: pick('feature', Object.keys(FEATURES)) ?? s.feature, twist: findTwist(q.get('twist') ?? '') ?? s.twist,
+  });
+  return withParts(s, swap);
 }
 
 export function App() {
   const daily = useMemo(() => today(), []);
-  const twist = useMemo(() => currentTwist(daily.siege), [daily.siege]);
-  const game = useMemo(() => new Game(daily.seed, twist), [daily.seed, twist]);
+  /** Number of a shuffled stage, or null for the day's siege. Shuffled ones are free practice. Temporary. */
+  const [shuffled, setShuffled] = useState<number | null>(askedStage);
+  const stage = useMemo(() => preview(shuffled === null ? dailyStage(daily.siege, daily.seed) : randomStage(shuffled)), [daily, shuffled]);
+  const game = useMemo(() => new Game(stage), [stage]);
   const snap = useSyncExternalStore(game.subscribe, game.getSnapshot);
   const [record, setRecord] = useState<DayRecord>(() => loadDay(daily.key));
   const mood = useMemo(currentMood, []);
-  const land = useMemo(() => currentLand(daily.siege), [daily.siege]);
+  const land = useMemo(() => landOf(stage.season, stage.landmark, stage.place), [stage]);
   const [weather, setWeather] = useState<Weather>(() => knownWeather() ?? 'clear');
   const weatherRef = useRef(weather);
   weatherRef.current = weather;
@@ -54,9 +63,10 @@ export function App() {
   const sceneRef = useRef<KingdomScene | null>(null);
   /** Counts view changes; re-renders whatever is pinned to the map. */
   const [, setLayouts] = useState(0);
-  const triesLeft = TRIES_PER_DAY - record.triesUsed;
+  const triesLeft = shuffled === null ? TRIES_PER_DAY - record.triesUsed : TRIES_PER_DAY;
   /** Practice replay: free, not saved, does not touch tries, best or streak. Temporary. */
-  const [practice, setPractice] = useState(false);
+  const [replaying, setPractice] = useState(false);
+  const practice = replaying || shuffled !== null;
   // banners on the keep: the current try still flies while you play it
   const playing = snap.phase === 'build' || snap.phase === 'wave';
   const bannersUp = triesLeft + (playing && !practice ? 1 : 0);
@@ -73,13 +83,14 @@ export function App() {
     sceneRef.current = scene;
     scene.onLayout = () => setLayouts((n) => n + 1);
     scene.start();
-    return () => scene.stop();
+    const canvas = canvasRef.current!;
+    return () => { scene.stop(); canvas.classList.remove('ready'); };
   }, [game, mood, land]);
 
   useEffect(() => {
-    const quiet = sound.follow(game), disarm = sound.arm(daily.seed);
+    const quiet = sound.follow(game), disarm = sound.arm(stage.seed);
     return () => { quiet(); disarm(); };
-  }, [game, daily.seed]);
+  }, [game, stage.seed]);
 
   useEffect(() => {
     let live = true;
@@ -109,12 +120,16 @@ export function App() {
   }, [game, daily.key, practice]);
 
   const startAttempt = useCallback((heroic = false) => {
+    if (shuffled !== null) { game.startAttempt(heroic); return; }
     if (loadDay(daily.key).triesUsed >= TRIES_PER_DAY) return;
     setPractice(false);
     const heroicOpen = loadDay(daily.key).attempts.some((a) => a.won);
     setRecord(beginAttempt(daily.key));
     game.startAttempt(heroic && heroicOpen);
-  }, [game, daily.key]);
+  }, [game, daily.key, shuffled]);
+
+  const shuffle = useCallback(() => { setPractice(false); setShuffled(1 + Math.floor(Math.random() * (STAGES - 1))); }, []);
+  const toDaily = useCallback(() => { setPractice(false); setShuffled(null); }, []);
 
   const replay = useCallback(() => {
     setPractice(true);
@@ -136,22 +151,22 @@ export function App() {
 
   return (
     <div
-      className="world"
+      className={`world${stage.left ? ' left' : ''}`}
       onPointerDown={onPointerDown}
       onPointerMove={(e) => sceneRef.current?.setCursor(e.clientX, e.clientY)}
       onPointerLeave={() => sceneRef.current?.setCursor(null)}
     >
       <canvas ref={canvasRef} className="world-canvas" />
       <div className="crt" aria-hidden />
-      <Hud sound={{ on: soundOn, toggle: () => { sound.setOn(!soundOn); setSoundOn(!soundOn); } }} snap={snap} triesLeft={bannersUp} siege={daily.siege} twist={twist} />
-      {snap.phase === 'ready' && <Notice weather={weather} twist={twist} daily={daily} record={record} triesLeft={triesLeft} />}
+      <Hud sound={{ on: soundOn, toggle: () => { sound.setOn(!soundOn); setSoundOn(!soundOn); } }} snap={snap} triesLeft={bannersUp} siege={daily.siege} stage={stage} shuffled={shuffled} onShuffle={shuffle} />
+      {snap.phase === 'ready' && <Notice weather={weather} stage={stage} shuffled={shuffled} onShuffle={shuffle} onToday={toDaily} daily={daily} record={record} triesLeft={triesLeft} />}
       {anchor && snap.selectedSpot !== null && <BuildMenu game={game} spot={snap.selectedSpot} gold={snap.gold} anchor={anchor} />}
       {(snap.phase === 'won' || snap.phase === 'lost') && snap.result && (
-        <Results result={snap.result} record={record} daily={daily} triesLeft={triesLeft} onRetry={startAttempt} onReplay={replay} practice={practice} />
+        <Results result={snap.result} record={record} daily={daily} triesLeft={triesLeft} onRetry={startAttempt} onReplay={replay} practice={practice} shuffled={shuffled !== null} onShuffle={shuffle} onToday={toDaily} />
       )}
       {snap.offer && <Reward game={game} snap={snap} />}
       <BottomBar
-        heroicOpen={record.attempts.some((a) => a.won)}
+        heroicOpen={shuffled === null && record.attempts.some((a) => a.won)}
         game={game} snap={snap} triesLeft={triesLeft} onStart={startAttempt} onReplay={replay}
         torch={mood === 'night' ? { on: torch, toggle: () => setTorch((v) => !v) } : null}
       />

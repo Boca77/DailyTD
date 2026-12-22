@@ -339,9 +339,14 @@ button { font-family: inherit; }
 .notice-kicker { font-size: 18px; letter-spacing: 0.1em; color: #942d24; }
 .notice-date { font-size: 9px; letter-spacing: 0.2em; text-transform: uppercase; opacity: 0.7; margin-top: 2px; }
 .notice-weather { font-size: 9px; margin-top: 8px; color: #3f5a6c; }
+.notice-name { font-size: 13px; margin-top: 8px; color: #302723; }
+.notice-shuffle { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.notice-shuffle button { display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 9px; font: inherit; font-size: 10px; text-transform: uppercase; color: #302723; background: rgba(126, 74, 36, 0.14); border: 2px solid var(--parch-dark); border-radius: 3px; cursor: pointer; }
+.notice-shuffle button:focus-visible { outline: 2px solid #942d24; }
+.notice-twist div + div { margin-top: 7px; }
 .notice-text { font-size: 10px; line-height: 1.5; margin: 10px 0 12px; }
 .notice-twist { font-size: 9px; line-height: 1.5; margin: 0 0 12px; padding: 7px 8px; background: rgba(148, 45, 36, 0.1); border: 1px dashed var(--parch-dark); }
-.notice-twist span { display: block; font-size: 11px; color: #942d24; }
+.notice-twist span, .notice-twist b { display: block; font-weight: 400; font-size: 11px; color: #942d24; }
 .notice-stats { display: flex; justify-content: space-around; font-size: 8px; text-transform: uppercase; letter-spacing: 0.1em; }
 .notice-stats span { display: block; font-size: 16px; color: #7e4a24; }
 
@@ -434,6 +439,8 @@ button { font-family: inherit; }
 /* The map runs left to right there, so the bar sits under the castle instead of on the road. */
 @media (min-aspect-ratio: 1/1) {
   .bottom-bar { align-items: flex-end; padding-right: 16px; }
+  /* below the castle, wherever it stands */
+  .world.left .bottom-bar { align-items: flex-start; padding-left: 16px; }
 }
 
 @media (min-width: 900px) and (min-height: 560px) {
@@ -459,7 +466,9 @@ button { font-family: inherit; }
   .notice-weather { font-size: 11px; }
   .tip { font-size: 12px; max-width: 420px; }
   .notice-twist { font-size: 12px; }
-  .notice-twist span { font-size: 14px; }
+  .notice-twist span, .notice-twist b { font-size: 14px; }
+  .notice-name { font-size: 17px; }
+  .notice-shuffle button { font-size: 12px; }
   .preview { max-width: 420px; padding: 7px 10px; }
   .preview-foe { font-size: 14px; }
   .preview-news { font-size: 11px; }
@@ -482,4 +491,11 @@ button { font-family: inherit; }
   .scroll-sub, .scroll-best { font-size: 12px; }
   .scroll-table { font-size: 13px; }
   .scroll-table .total td { font-size: 18px; }
+}
+
+/* phones held sideways: the parchment goes wide instead of tall */
+@media (max-height: 520px) and (min-aspect-ratio: 1/1) {
+  .notice { width: min(460px, 60vw); padding: 12px 18px; max-height: calc(100vh - 12px); overflow-y: auto; }
+  .notice-text, .notice-twist, .notice-shuffle, .notice-name { margin-top: 6px; }
+  .notice-twist { padding: 6px 8px; }
 }

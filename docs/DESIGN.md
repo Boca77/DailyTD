@@ -47,7 +47,7 @@ A daily tower defense game in isometric pixel art. Every day there is one new si
 ```
 
 - On portrait phones the road runs **up the screen** to the castle at the top.
-- On wide screens the same map is turned a quarter turn: the road runs left to right to the castle on the right, and the action bar moves to the bottom-right corner.
+- On wide screens the same map is turned a quarter turn: the road runs sideways to the castle, which stands on the right or the left depending on the day. The action bar sits in the bottom corner below it.
 - A thin wave ruler runs down the right edge (`W1 … W10`) to show progress, like a depth gauge.
 
 ### UI built into the world
@@ -99,13 +99,19 @@ Screen changes are camera moves (pan or zoom) inside one continuous world, never
 
 Generated from the seed and checked for playability:
 
-- **Region (biome) of the day:** Forest Village, Snowy Pass, Desert Oasis, Swamp Hollow, Cliff Castle. This decides the tile set and decorations only.
-- **Grid:** about 9 × 15 isometric tiles in portrait.
-- **Road:** winds towards the keep in wide bends, like a river. The heading swings from side to side as a sine, so no turn is sharp (the tightest radius is about 60 map units, against a road 20 wide).
-- **Hills:** the road climbs to a crest between bends and dips in them (`Layout.hills`). `src/render/relief.ts` lifts the ground and everything on it; raised road rests on a stone bank, sunken road runs in a cut, slopes are lit from the upper left. Height also counts in the rules, always taken from the map and never from the screen, so tall and wide screens play the same: enemies walk slower uphill and faster downhill (`HILL.climb`), and heroes on high ground reach 15% farther. Those spots (2 to 7 a day) carry two gold chevrons.
-- **Tower plots:** 8–14 fixed plots next to the road. Tiles that see the most of the road get priority, so plot placement is part of the daily puzzle.
+A day's **stage** (`src/game/stage.ts`) is put together from parts. Each part is dealt from its own shuffled deck by the siege number, so nothing repeats two days running, every card comes round before one returns, and the pairings hardly ever repeat. Everyone meets the same stage.
+
+- **Road (16 shapes):** one road (winding, switchbacks, hairpins, straight charge, lakeside, steps, zigzag, flank, horseshoe) or several (fork, crossroads, two roads, three roads, side road, short cut, braided road). A shape is a list of rough corners in `layout.ts`; smoothing turns them into bends, none tighter than a radius of 28. Every road is a *lane* from the edge to the gate, and lanes may share stretches. Side entrances come from the right of the upright map only, because its left side is the horizon on wide screens.
+- **Several roads:** on two roads, three roads and the side road the waves choose; red arrows show the next wave's roads while building. On the others every wave uses both arms, except the first. The short cut is for goblins only.
+- **Place (9):** meadow, forest, farmland, village, marsh, mountain pass, ruins, moor, old camp. It decides what stands about, colours and how hilly the land is (section 11).
+- **Something special (5, or nothing on a quarter of the days):** a river with a plank bridge or deep mud (enemies walk at 60%), old paving (140%), a tar pit (oil burns twice as long there), an old shrine (a hero beside it hits a quarter harder, not knights).
+- **Castle (3 sizes, 9 places):** a small keep, the castle, a great fortress. It stands further left, right, forward or back, and on wide screens on the right or the left (`SEATS`, `Stage.left`). The top of the road leans over to wherever the gate is. Size is looks only; the road before the gate is a little longer or shorter.
+- **Fairness:** `might` scales the health of walking enemies for each road shape and `purse` adds starting gold where two places must be held, so that the careful bot wins about half its sieges on every shape. Check with `npm run balance -- 100 1 careful@fork,careful@braid` after changing a shape.
+- **Hills:** the road climbs to a crest between bends and dips in them (`Layout.hills`). `src/render/relief.ts` lifts the ground and everything on it; raised road rests on a stone bank, sunken road runs in a cut, slopes are lit from the upper left. Height also counts in the rules, always taken from the map and never from the screen, so tall and wide screens play the same: enemies walk slower uphill and faster downhill (`HILL.climb`), and heroes on high ground reach 15% farther. Those spots (at most about two in five) carry two gold chevrons.
+- **Hero spots:** 8–16 beside the road, never under the castle or in the water.
 - **Daily twist (one per day, same for everyone):** one extra rule, listed in `src/game/twists.ts`. Every fifth day has the twist of that day's season (dry heat, thick fog, hard frost, fresh recruits); the days between take turns with goblin rush, lean treasury, two dragons and iron legion. A twist gives something and takes something, so no day is much easier: over 100 sieges each, the careful bot wins between about 45% and 60% on every one of them. Goblins pay the most gold for their strength, so a day with more of them must pay less elsewhere. It stands on the parchment before the siege and under the wave counter. While developing, `?twist=<id>` shows another one.
-- **Checks:** reject and regenerate if the road is too short or too long, or if there are too few plots.
+- **Checks:** a version of the map with a kink in the road, no room for the river or too few spots is thrown away and drawn again.
+- **Shuffle (temporary):** a button on the parchment, in the corner and on the results opens a random stage. It is free practice: it never uses a try or touches scores and the streak. The number on the parchment opens the same stage again with `?stage=<number>`. While developing, `?shape= ?place= ?feature= ?season= ?twist= ?seat=0..8 ?left=0|1` swap one part.
 
 ---
 
@@ -222,7 +228,8 @@ src/
 - **Depth:** the sun is front-left, everywhere. Far things are smaller and veiled in the mood's `HAZE` colour in flat steps (`airAt` in `terrain.ts`), never blurred. Ground has swells and rocky ledges, which keep away from the road, defender spots and buildings. Everything standing throws a long shadow to the right (`dx`/`dy` on a shadow). Buildings show two sides: a lit front and a shaded gable, with doors and windows set back. Dark leaves along the bottom edge frame the view but never cover the road or a defender spot.
 - **Hero levels:** `src/art/heroes.ts` re-tints the original painting and adds rough cloth and fur. Each level must be obvious at game size: a new main colour at every level, a close collar at level 2, a slightly larger one and a narrow cloak at level 3. Keep the body lean and believable: worn, muted, no bulky shoulders, shiny gold, horns, wings or floating props. Archer: green scout, steel helmet and breastplate, black steel with bear fur and an oxblood cloak. Mage: purple, wine red with fur, black with raven feathers. Ice wizard: blue, navy with wolf fur, pale robe with snow fur and a navy cloak. Knight: he has no video yet, so `dressKnight` paints mail, helmet, sword and shield over the archer's body; brown cloth, then ochre, then pale with a tall shield (Warden) or rust red with a long blade (Champion). If a hero video is replaced, check the first-frame positions in `POSES`.
 - **Warband:** each walking enemy has three looks (`src/art/warband.ts`), decided when the wave is generated, so everyone sees the same ones. Four looks mean something (section 7); the others are for the eye only. The panel before each wave shows who comes and explains a trait the first time. Same rules as the heroes: worn, dull, close-fitting. The warlord is cut from the orc's video at a larger size and dressed in `warlordFrame`.
-- **Lands:** each day has a season (summer, autumn, winter, spring) and a landmark (windmill, chapel, watchtower), chosen by the siege number in `src/art/lands.ts`. The two rotate separately, so a pairing returns after 12 days. A season swaps the greenery ramps, roofs, flowers and falling leaves; winter also settles snow on anything facing the sky. Looks only: road, spots and waves are the same in any land. Preview with `?season=winter&landmark=chapel`.
+- **Lands:** each day has a season (summer, autumn, winter, spring) and a landmark (windmill, chapel, watchtower) and a place, dealt with the stage and dressed in `src/art/lands.ts`. `PLACE_LOOKS` says how each place differs from open meadow: tints, how open the woods are, ponds, fields, cottages, rocks, and which things from `src/art/relics.ts` stand about (arches, pillars, standing stones, tents, carts, wells, scarecrows). A season swaps the greenery ramps, roofs, flowers and falling leaves; winter also settles snow on anything facing the sky. Looks only, apart from how hilly a place is. Preview with `?season=winter&landmark=chapel`.
+- **Castle:** three builds from the same towers and walls (`stonework` in `src/art/scenery.ts`), never one picture stretched, so its pixels always match the rest.
 - **v0 (now):** pixel art drawn in code (`src/art/`) with a shared palette, light from the upper left and automatic outlines. `npm run sprites` exports every sprite as a PNG strip to `public/sprites/` with `sprites.json` frame data.
 - **Later:** swap in real sprite sheets with no code changes, by following this spec:
   - Tiles: 32×16 px iso diamond (tile surface), 32×24 including side depth.
@@ -236,7 +243,7 @@ src/
 ## 12. Sound and first steps
 
 - **Sound** (`src/audio/`): made in code from waves and noise, no files. `synth.ts` holds every sound, `music.ts` writes a tune from the day's seed (drums join during a wave), `sound.ts` plays them. Browsers allow sound only after the first tap. The same sound has a least gap between two plays, so a crowd never turns into a roar.
-- **Tips** (`src/ui/guide.ts`): seven one-line tips, each shown once at the moment it matters, then remembered in the browser. A new rule needs a new tip or a line in the wave preview.
+- **Tips** (`src/ui/guide.ts`): nine one-line tips, each shown once at the moment it matters, then remembered in the browser. A new rule needs a new tip or a line in the wave preview.
 
 ## 13. Milestones
 

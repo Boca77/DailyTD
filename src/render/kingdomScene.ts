@@ -3,7 +3,7 @@
 // picks how the map is turned and zoomed; world.ts plants the scenery around it.
 
 import { HAZE } from '../art/palette';
-import { landFor, type Land } from '../art/lands';
+import type { Land } from '../art/lands';
 import { SPRITES, enemySprite, heroSprite, outfit } from '../art/index';
 import { rng } from '../art/pixel';
 import { arrow, iceShard } from '../art/projectiles';
@@ -11,7 +11,8 @@ import { MILL_HUB, SAIL_C, SAIL_FRAMES, sails } from '../art/props';
 import { CASTLE, castle, prepareCastle } from '../art/scenery';
 import { AURA, KNIGHT, PACK } from '../game/config';
 import { ATTACK_MS, FLY_Z, type Defender, type Effect, type Enemy, type Game, type Shot } from '../game/game';
-import { roadDistance, type Pt } from '../game/layout';
+import { CASTLES, type CastleSize } from '../game/stage';
+import { RIVER_HALF, pointOnPath, roadDistance, type Pt } from '../game/layout';
 import type { SoundName } from '../audio/synth';
 import type { Weather } from '../weather/weather';
 import { Fx } from './fx';
@@ -21,7 +22,7 @@ import { Life, buildLifeArt, type LifeArt } from './life';
 import { paintCloud, paintCloudShadow, paintSky, type Mood } from './sky';
 import { Anim, drawAnim, pixelEllipse, rotations, toImage, warm, type GlowQueue, type Img, type LightQueue } from './spriteCache';
 import { paintTerrain, pondAt } from './terrain';
-import { fitCamera, toView, viewDx, type Camera } from './view';
+import { fitCamera, toView, toViewDir, type Camera } from './view';
 import { SWAY, buildScenery, plantWorld, type Prop, type Rect, type Scenery, type World } from './world';
 
 export type { Mood };
@@ -41,18 +42,24 @@ const RAMP = 34;
 const HEADINGS = 24;
 
 /** Art never changes between layouts, so it is built once per page, not per scene. */
-type Art = { anims: Map<string, Anim>; castles: Map<number, Anim>; scenery: Scenery; life: LifeArt; sails: Img[]; arrow: Img[]; ice: Img[] };
+type Art = { size: CastleSize; anims: Map<string, Anim>; castles: Map<number, Anim>; scenery: Scenery; life: LifeArt; sails: Img[]; arrow: Img[]; ice: Img[] };
 let sharedArt: Art | null = null;
+/** Characters look the same everywhere. */
+let figures: Map<string, Anim> | null = null;
 /** Yields between pieces, so loading never holds the page up. */
-function* loadArt(land: Land): Generator<void, Art> {
-  if (sharedArt?.scenery.land.id === land.id) return sharedArt;
-  yield* prepareCastle((pc) => land.dress(pc));
+function* loadArt(land: Land, size: CastleSize): Generator<void, Art> {
+  if (sharedArt?.size === size && sharedArt.scenery.land.id === land.id) return sharedArt;
+  // the old pictures go first, so that two sets are never held at once
+  sharedArt?.scenery.dispose();
+  sharedArt?.castles.forEach((a) => a.dispose());
+  sharedArt = null;
+  yield* prepareCastle(size, (pc) => land.dress(pc));
   const scenery = yield* buildScenery(land);
   yield;
   const turning: Img[] = [];
   for (let f = 0; f < SAIL_FRAMES && land.landmark === 'windmill'; f++) { turning.push(toImage(sails(f))); yield; }
   return (sharedArt = {
-    anims: sharedArt?.anims ?? new Map(SPRITES.map((d) => [d.id, new Anim(d.draw, d.frames, d.frameMs, d.anchorY)])),
+    size, anims: figures ??= new Map(SPRITES.map((d) => [d.id, new Anim(d.draw, d.frames, d.frameMs, d.anchorY)])),
     castles: new Map(), scenery, life: buildLifeArt(), sails: turning,
     arrow: rotations(arrow(), HEADINGS),
     ice: rotations(iceShard(), HEADINGS),
@@ -90,6 +97,8 @@ export class KingdomScene {
   private groundTop = 0;
   private gate: Pt = { x: 0, y: 0 };
   private spots: Pt[] = [];
+  /** open water of the river, from one side to the other */
+  private current: Pt[] = [];
   private clouds: { x: number; y: number; v: number; img: Img }[] = [];
   private cloudShadows: { x: number; y: number; v: number; img: Img }[] = [];
   private motes: Mote[] = [];
@@ -117,7 +126,7 @@ export class KingdomScene {
   private torchBuf = document.createElement('canvas');
   private torchCtx = this.torchBuf.getContext('2d')!;
 
-  constructor(private canvas: HTMLCanvasElement, private game: Game, public mood: Mood = 'day', private land: Land = landFor(1)) {
+  constructor(private canvas: HTMLCanvasElement, private game: Game, public mood: Mood, private land: Land) {
     this.ctx = canvas.getContext('2d', { alpha: false })!;
   }
 
@@ -129,7 +138,7 @@ export class KingdomScene {
   }
 
   private *load(): Generator<void, void> {
-    this.art = yield* loadArt(this.land);
+    this.art = yield* loadArt(this.land, this.game.layout.castle);
     yield* this.relayout();
   }
 
@@ -239,7 +248,7 @@ export class KingdomScene {
     const tops = [...L.spots.map((p) => this.flat(p).y - 20), ...level.map((p) => p.y - 26)];
     this.groundTop = Math.round(Math.max(24, Math.min(this.gate.y - 74, ...tops)));
     const groundTop = this.groundTop;
-    this.relief = new Relief(hills, W, H, groundTop, this.gate);
+    this.relief = new Relief(hills, W, H, groundTop, this.gate, CASTLES[L.castle].half);
     this.spots = L.spots.map((p) => { const q = this.at(p); return { x: q.x, y: Math.round(q.y) }; });
     const road = L.road.map((p) => this.at(p)).filter(near);
     // distances are measured on the level map, then looked up for the ground each pixel shows
@@ -248,21 +257,33 @@ export class KingdomScene {
     const under = yield* this.relief.seen(), dist = new Float32Array(W * H);
     for (let i = 0; i < dist.length; i++) dist[i] = flatDist[Math.max(0, Math.min(tall - 1, Math.round(under[i]))) * W + (i % W)];
     yield;
+    // the river's bed and the special stretches of road, where the view has them
+    let riverDist: Float32Array | null = null;
+    if (L.river) {
+      const bed = roadDistance(W, tall, L.river.map((p) => this.flat(p)), 40);
+      riverDist = new Float32Array(W * H);
+      for (let i = 0; i < riverDist.length; i++) riverDist[i] = bed[Math.max(0, Math.min(tall - 1, Math.round(under[i]))) * W + (i % W)];
+      yield;
+    }
+    const zones = L.zones.map((z) => ({ ...z, ...this.flat(z), ...toViewDir(this.cam.orientation, z.dx, z.dy) }));
+    this.current = (L.river ?? []).filter((_, i) => i % 2 === 0).map((p) => this.at(p)).filter((p) => p.x > -10 && p.x < W + 10 && p.y > groundTop + 2 && p.y < H + 4 && !zones.some((z) => Math.hypot(z.x - p.x, z.y - p.y) < 24));
     const distAt = (x: number, y: number) => dist[Math.max(0, Math.min(H - 1, Math.floor(y))) * W + Math.max(0, Math.min(W - 1, Math.floor(x)))];
+    /** the same, counting the river as road, for whatever must stand clear of both */
+    const clearAt = (x: number, y: number) => (riverDist ? Math.min(distAt(x, y), riverDist[Math.max(0, Math.min(H - 1, Math.floor(y))) * W + Math.max(0, Math.min(W - 1, Math.floor(x)))] - RIVER_HALF + ROAD_HALF - 2) : distAt(x, y));
     const hudW = 112 / scale, hudH = 66 / scale;
-    const wide = this.cam.orientation === 'wide';
+    const wide = this.cam.orientation !== 'tall';
     const barW = (wide ? 250 : 300) / scale, barH = 76 / scale;
     const avoid: Rect[] = [
       { x: 0, y: 0, w: hudW, h: hudH }, { x: W - hudW, y: 0, w: hudW, h: hudH },
-      { x: wide ? W - barW : (W - barW) / 2, y: H - barH, w: barW, h: barH },
+      { x: this.cam.orientation === 'left' ? 0 : wide ? W - barW : (W - barW) / 2, y: H - barH, w: barW, h: barH },
     ];
-    this.world = plantWorld({ seed: L.seed, W, H, groundTop, haze: HAZE[this.mood], gate: this.gate, spots: this.spots, road, roadHalf: ROAD_HALF, distAt, slopeAt: (x, y) => { const g = this.relief; return Math.hypot(g.lift(x + 6, y) - g.lift(x - 6, y), g.lift(x, y + 6) - g.lift(x, y - 6)) / 12; }, avoid, panel: { x: W / 2 - 104 / scale, y: 0, w: 208 / scale, h: 80 / scale } }, this.art.scenery);
+    this.world = plantWorld({ seed: L.seed, W, H, groundTop, haze: HAZE[this.mood], gate: this.gate, castle: CASTLES[L.castle], spots: this.spots, road, roadHalf: ROAD_HALF, distAt: clearAt, bridges: zones.filter((z) => z.kind === 'bridge'), shrine: this.spots[L.shrine] ?? null, lake: L.lake && { ...this.at(L.lake), r: L.lake.r }, slopeAt: (x, y) => { const g = this.relief; return Math.hypot(g.lift(x + 6, y) - g.lift(x - 6, y), g.lift(x, y + 6) - g.lift(x, y - 6)) / 12; }, avoid, panel: { x: W / 2 - 104 / scale, y: 0, w: 208 / scale, h: 80 / scale } }, this.art.scenery);
     yield;
     const { ponds, meadows, shadows } = this.world;
-    this.life = new Life(this.art.life, this.world, W, H, groundTop, this.mood, this.land, L.seed, (x, y) => distAt(x, y) > ROAD_HALF + 8 && pondAt(ponds, x, y, 0) > 1.4);
+    this.life = new Life(this.art.life, this.world, W, H, groundTop, this.mood, this.land, L.seed, (x, y) => clearAt(x, y) > ROAD_HALF + 8 && pondAt(ponds, x, y, 0) > 1.4);
 
-    const ground = [...shadows, { x: this.gate.x + 8, y: this.gate.y - 14, rx: 112, ry: 12 }];
-    this.terrainImg = canvasFrom(yield* paintTerrain({ W, H, seed: L.seed, groundTop, road, roadHalf: ROAD_HALF, spots: this.spots, gate: this.gate, ponds, meadows, shadows: ground, flat: this.world.flat, haze: HAZE[this.mood], land: this.land, relief: this.relief, under }, dist));
+    const ground = [...shadows, { x: this.gate.x + 8, y: this.gate.y - 14, rx: CASTLES[L.castle].half, ry: 12 }];
+    this.terrainImg = canvasFrom(yield* paintTerrain({ W, H, seed: L.seed, groundTop, road, roadHalf: ROAD_HALF, spots: this.spots, gate: this.gate, castle: CASTLES[L.castle].half, ponds, meadows, shadows: ground, flat: this.world.flat, haze: HAZE[this.mood], land: this.land, relief: this.relief, under, river: riverDist && { dist: riverDist, half: RIVER_HALF }, zones, fields: this.world.fields, shrine: this.spots[L.shrine] ?? null }, dist));
     yield;
     this.skyImg = paintSky(W, groundTop + 6, this.mood, L.seed, this.land);
     yield;
@@ -360,7 +381,7 @@ export class KingdomScene {
   private castleAnim(left: number): Anim {
     const tries = Math.max(0, Math.min(5, left));
     let a = this.art.castles.get(tries);
-    if (!a) this.art.castles.set(tries, (a = new Anim((f) => castle(tries, f), CASTLE.frames, 170, CASTLE.anchorY)));
+    if (!a) this.art.castles.set(tries, (a = new Anim((f) => castle(tries, f, this.game.layout.castle), CASTLE.frames, 170, CASTLE.size[this.game.layout.castle].h + 10)));
     return a;
   }
 
@@ -519,7 +540,7 @@ export class KingdomScene {
   }
 
   private faceLeft(o: Enemy | Defender): boolean {
-    const dx = viewDx(this.cam.orientation, o.dx, o.dy);
+    const dx = toViewDir(this.cam.orientation, o.dx, o.dy).dx;
     const was = this.facing.get(o);
     if (was !== undefined && Math.abs(dx) < Math.hypot(o.dx, o.dy) * 0.18) return was;
     this.facing.set(o, dx < 0);
@@ -541,6 +562,8 @@ export class KingdomScene {
     // the ground hides the lower part of clouds that hang behind the hills
     c.drawImage(this.terrainImg, 0, 0);
     this.life.drawGround(c, t);
+    this.drawCurrent(t);
+    this.drawArrows(t);
     this.drawOil(t, lights);
     this.drawSpots(t);
 
@@ -600,6 +623,38 @@ export class KingdomScene {
     this.ctx.drawImage(this.low, sx * k, sy * k, W * k, H * k);
   }
 
+  /** Light carried along by the river. */
+  private drawCurrent(t: number): void {
+    const { c, current } = this;
+    if (!current.length || this.land.snow) return;
+    for (let k = 0; k < current.length / 5; k++) {
+      const p = current[Math.floor((k * 5 + t / 90 + (k % 3) * 1.7) % current.length)], off = ((k * 7) % 19) - 9, tw = Math.sin(t / 380 + k * 1.9);
+      if (tw < -0.2) continue;
+      const wide = this.cam.orientation !== 'tall';
+      c.fillStyle = tw > 0.6 ? 'rgba(214,236,238,0.75)' : 'rgba(141,182,204,0.6)';
+      c.fillRect(Math.round(p.x + (wide ? off : 0)), Math.round(p.y + (wide ? 0 : off * 0.8)), wide ? 2 : 5, wide ? 4 : 1);
+    }
+  }
+
+  /** Red arrows on the roads the next wave takes, on maps where that changes. */
+  private drawArrows(t: number): void {
+    const { c, game: g } = this, use = g.phase === 'build' ? g.roadsOf(g.wave) : null;
+    if (!use) return;
+    for (const k of use) {
+      const lane = g.layout.lanes[k];
+      for (let n = 0; n < 8; n++) {
+        const s = 26 + ((t / 34 + n * 30) % 240), [x, y, dx, dy] = pointOnPath(lane, s), a = this.at({ x, y }), b = this.at({ x: x + dx, y: y + dy }), len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+        const ux = (b.x - a.x) / len, uy = (b.y - a.y) / len;
+        c.globalAlpha = Math.min(1, (s - 26) / 40, (266 - s) / 70);
+        for (const [tone, o] of [['#2a1413', 1], ['#d2492e', 0]] as const) {
+          c.fillStyle = tone;
+          for (let q = -6; q <= 6; q++) c.fillRect(Math.round(a.x - ux * Math.abs(q) - uy * q), Math.round(a.y - uy * Math.abs(q) + ux * q * 0.8) + o, 3, 2);
+        }
+      }
+    }
+    c.globalAlpha = 1;
+  }
+
   /** Scorched road under burning oil, and the mark where the player aims the next pot. */
   private drawOil(t: number, lights: LightQueue): void {
     const { c, game: g } = this;
@@ -657,7 +712,7 @@ export class KingdomScene {
       if (who?.type === 'knight') { this.drawPennant(s, t); return; }
       if (who) return;
       const sel = g.selectedSpot === i, pulse = 0.7 + 0.3 * Math.sin(t / 380 + i);
-      const col = sel ? 'rgba(255,240,160,1)' : `rgba(255,244,200,${pulse})`;
+      const col = sel ? 'rgba(255,240,160,1)' : i === g.layout.shrine ? `rgba(156,228,248,${pulse})` : `rgba(255,244,200,${pulse})`;
       pixelEllipse(c, s.x, s.y, 11, 5, `rgba(255,232,140,${sel ? 0.45 : pulse * 0.28})`);
       ring(c, s.x, s.y, 16, 8, col, t / 9000, 3);
       c.fillStyle = col;
@@ -746,7 +801,7 @@ export class KingdomScene {
     const left = this.faceLeft(e);
     const y = p.y - this.climb(e);
     // fade in at the edge of the map and out through the gate
-    c.globalAlpha = e.flying ? 1 : Math.max(0, Math.min(1, e.s / 14, (g.layout.total - e.s) / 9));
+    c.globalAlpha = e.flying ? 1 : Math.max(0, Math.min(1, e.s / 14, g.left(e) / 9));
     if (!e.flying) {
       if (e.type === 'warlord') { // everyone inside is under his protection
         const r = AURA.radius;
@@ -798,7 +853,7 @@ export class KingdomScene {
   }
 
   private climb(e: Enemy): number {
-    const rest = this.game.layout.total - e.s;
+    const rest = this.game.left(e);
     return e.flying || rest > RAMP ? 0 : Math.round(CASTLE.climb * (1 - rest / RAMP));
   }
 
