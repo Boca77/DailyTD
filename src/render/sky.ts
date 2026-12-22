@@ -1,6 +1,7 @@
 // Sky, billowing clouds and the mountains on the horizon, painted once per layout.
 import { fbm, makeNoise, mix, rng, grain, hexToRgba } from '../art/pixel';
 import { SKY } from '../art/palette';
+import type { Land } from '../art/lands';
 import type { Img } from './spriteCache';
 
 export type Mood = 'day' | 'dusk' | 'night';
@@ -20,8 +21,8 @@ function paint(w: number, h: number, colour: (x: number, y: number) => string | 
   return cv;
 }
 
-export function paintSky(W: number, h: number, mood: Mood, seed: number): Img {
-  const sky = SKY[mood];
+export function paintSky(W: number, h: number, mood: Mood, seed: number, land: Land): Img {
+  const sky = SKY[mood].map((c) => (mood === 'day' ? mix(c, ...land.sky) : c));
   const noise = makeNoise(seed + 99), r = rng(seed + 4);
   const stars = new Map<number, string>();
   if (mood === 'night') for (let k = 0; k < W / 2; k++) stars.set(Math.floor(r() * h * 0.8) * W + Math.floor(r() * W), r() < 0.25 ? '#ffffff' : '#8fa0c8');
@@ -31,6 +32,7 @@ export function paintSky(W: number, h: number, mood: Mood, seed: number): Img {
   const haze = sky[sky.length - 1];
   const rock = mood === 'night' ? ['#3c4c6c', '#28344e', '#1c2438'] : mood === 'dusk' ? ['#d89a86', '#8a5f7c', '#5a4468'] : ['#a9bccb', '#6f8fb0', '#446791'];
   const wood = mood === 'night' ? ['#1e3040', '#16242f'] : mood === 'dusk' ? ['#6a5058', '#4c3e4e'] : ['#5e6c44', '#3a4a40'];
+  if (land.hills[1]) wood.forEach((c, i) => { wood[i] = mix(c, i ? mix(land.hills[0], '#14171b', 0.35) : land.hills[0], land.hills[1] * (mood === 'day' ? 1 : 0.4)); });
   const line = (sd: number, base: number, amp: number, freq: number) => {
     const n = makeNoise(sd);
     return Array.from({ length: W }, (_, x) => {
@@ -49,7 +51,7 @@ export function paintSky(W: number, h: number, mood: Mood, seed: number): Img {
     // light falls from the left: spurs run down and to the right of every peak
     const spur = ridge((x - (y - top) * 0.7) / 7, 1) - ridge((x + (y - top) * 0.6) / 9, 5);
     const slope = spur + (ridge(x / 1.6 + 60, y / 1.4) - 0.5) * 0.55;
-    const snow = y - top < 3 + ridge(x / 4, 9) * 5 && slope > 0;
+    const snow = y - top < (land.snow ? 16 : 3) + ridge(x / 4, 9) * (land.snow ? 14 : 5) && slope > 0;
     const c = snow && mood !== 'dusk' ? (slope > 0.12 ? '#d8d8cc' : '#a9bccb') : rock[slope > 0.12 ? 0 : slope > -0.12 ? 1 : 2];
     return mix(mood === 'night' && snow ? '#6a7ca4' : c, haze, Math.min(0.9, Math.round((hz + ((y - top) / 60) * 0.2) * 12) / 12));
   };

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { KingdomScene, type Mood } from './render/kingdomScene';
+import { LANDMARKS, SEASONS, landFor, landOf, type Land } from './art/lands';
 import { Game } from './game/game';
 import { today } from './game/daily';
 import { TRIES_PER_DAY } from './game/config';
@@ -18,12 +19,19 @@ function currentMood(): Mood {
   return h >= 6 && h < 17 ? 'day' : h >= 17 && h < 20 ? 'dusk' : 'night';
 }
 
+/** The day's land; ?season= and ?landmark= show another one. */
+function currentLand(siege: number): Land {
+  const q = new URLSearchParams(window.location.search), day = landFor(siege);
+  return landOf(SEASONS.find((s) => s === q.get('season')) ?? day.season, LANDMARKS.find((l) => l === q.get('landmark')) ?? day.landmark);
+}
+
 export function App() {
   const daily = useMemo(() => today(), []);
   const game = useMemo(() => new Game(daily.seed), [daily.seed]);
   const snap = useSyncExternalStore(game.subscribe, game.getSnapshot);
   const [record, setRecord] = useState<DayRecord>(() => loadDay(daily.key));
   const mood = useMemo(currentMood, []);
+  const land = useMemo(() => currentLand(daily.siege), [daily.siege]);
   const [torch, setTorch] = useState(false);
   const torchRef = useRef(torch);
   torchRef.current = torch;
@@ -43,13 +51,13 @@ export function App() {
   }, [game]);
 
   useEffect(() => {
-    const scene = new KingdomScene(canvasRef.current!, game, mood);
+    const scene = new KingdomScene(canvasRef.current!, game, mood, land);
     scene.torch = torchRef.current; // a rebuilt scene keeps the torch as the button shows it
     sceneRef.current = scene;
     scene.onLayout = () => setLayouts((n) => n + 1);
     scene.start();
     return () => scene.stop();
-  }, [game, mood]);
+  }, [game, mood, land]);
 
   useEffect(() => {
     if (sceneRef.current) sceneRef.current.torch = torch;

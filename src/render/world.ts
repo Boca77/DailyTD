@@ -3,6 +3,8 @@
 // the castle and the HUD, so nothing hides the fight.
 import { fbm, makeNoise, rng, type PixelCanvas } from '../art/pixel';
 import { C } from '../art/palette';
+import type { Land } from '../art/lands';
+import { beehives, chapel, pumpkins, watchtower, woodpile } from '../art/landmarks';
 import { rock, tree, type TreeKind } from '../art/foliage';
 import { cottage, fence, haystack, lantern, log, reeds, stump, windmill } from '../art/props';
 import type { Pt } from '../game/layout';
@@ -16,6 +18,8 @@ export type Prop = Pt & {
   /** wind phase */
   phase: number;
   kind: 'tree' | 'cottage' | 'windmill' | 'lantern' | 'thing';
+  /** sheds leaves or petals */
+  sheds?: boolean;
   glow?: Img | null;
   lights?: { x: number; y: number; r: number; color: string }[];
 };
@@ -29,13 +33,17 @@ export type World = {
   flat: Rect[];
 };
 
-type TreeArt = { imgs: Img[]; w: number; h: number; kind: TreeKind; leaf: string };
+type TreeArt = { imgs: Img[]; w: number; h: number; kind: TreeKind; /** one of the odd-coloured ones */ accent: boolean };
+type Leaf = keyof Land['leaves'];
 type Built = { img: Img; glow: Img; lights: NonNullable<Prop['lights']>; w: number; h: number };
 export type Scenery = {
   trees: TreeArt[]; far: TreeArt[]; front: Img[]; rocks: Img[];
   /** the same picture seen through more air, step 0 (clear) to 4 */
   through: (img: Img, step: number, haze: string) => Img;
-  cottages: Built[]; windmill: Built; lantern: Built;
+  cottages: Built[]; landmark: Built; lantern: Built;
+  /** what people keep outside in this season */
+  yard: Img;
+  land: Land;
   fence: Img; haystack: Img; stump: Img; log: Img; reeds: Img[];
 };
 
@@ -66,7 +74,7 @@ function veil(img: Img, colour: string, amount: number): Img {
 }
 
 /** Paints every kind of tree, building and prop once. Yields between them. */
-export function* buildScenery(): Generator<void, Scenery> {
+export function* buildScenery(land: Land): Generator<void, Scenery> {
   const veiled = new Map<Img, Map<string, Img>>();
   const through = (img: Img, step: number, haze: string): Img => {
     if (step <= 0) return img;
@@ -76,13 +84,15 @@ export function* buildScenery(): Generator<void, Scenery> {
     if (!out) set.set(haze + step, (out = veil(img, haze, step * 0.085)));
     return out;
   };
-  const lit = (pc: PixelCanvas & { emissive: PixelCanvas; lights: Built['lights'] }): Built => ({ img: toImage(pc), glow: toImage(pc.emissive), lights: pc.lights, w: pc.w, h: pc.h });
-  const art = (kind: TreeKind, leaf: keyof typeof C, seed: number, size: number): TreeArt => {
-    const pc = tree(kind, C[leaf] as readonly string[], seed, size);
+  const flatImg = (pc: PixelCanvas) => toImage(land.dress(pc));
+  const lit = (pc: PixelCanvas & { emissive: PixelCanvas; lights: Built['lights'] }): Built => ({ img: flatImg(pc), glow: toImage(pc.emissive), lights: pc.lights, w: pc.w, h: pc.h });
+  const art = (shape: TreeKind, leaf: Leaf, seed: number, size: number): TreeArt => {
+    const kind = land.bare && (shape === 'oak' || shape === 'tall') ? 'bare' : shape;
+    const pc = tree(kind, land.leaves[leaf], seed, size);
     const img = toImage(pc);
-    return { imgs: SWAY.map((a) => bent(img, a)), w: pc.w, h: pc.h, kind, leaf };
+    return { imgs: SWAY.map((a) => bent(img, a)), w: pc.w, h: pc.h, kind, accent: leaf === 'leafAutumn' };
   };
-  const all = function* (specs: [TreeKind, keyof typeof C, number, number][]) {
+  const all = function* (specs: [TreeKind, Leaf, number, number][]) {
     const out: TreeArt[] = [];
     for (const q of specs) { out.push(art(...q)); yield; }
     return out;
@@ -97,20 +107,23 @@ export function* buildScenery(): Generator<void, Scenery> {
     ['bush', 'leafDeep', 12, 1.05], ['bush', 'leafGreen', 13, 1.3], ['bush', 'leafPine', 14, 0.9], ['bush', 'leafAutumn', 15, 0.95],
   ]);
   const far = yield* all([['pine', 'leafPine', 21, 0.4], ['pine', 'leafPine', 22, 0.5], ['oak', 'leafDeep', 23, 0.42], ['pine', 'leafPine', 24, 0.62], ['pine', 'leafPine', 25, 0.78], ['oak', 'leafDeep', 26, 0.62]]);
-  const houses = [lit(cottage(1, C.roofTile))];
+  const houses = [lit(cottage(1, land.roofs[0]))];
   yield;
-  houses.push(lit(cottage(2, C.thatch)));
+  houses.push(lit(cottage(2, land.roofs[1])));
+  yield;
+  const landmark = lit(land.landmark === 'windmill' ? windmill(land.snow ? C.thatch : undefined) : land.landmark === 'chapel' ? chapel() : watchtower());
   yield;
   return {
-    trees, far,
+    trees, far, landmark, land,
+    yard: flatImg({ summer: haystack, autumn: pumpkins, winter: woodpile, spring: beehives }[land.season]()),
     // leaves close to the eye, almost black against the lit field behind them
-    front: [[31, 2.5], [32, 3.1], [33, 2]].map(([sd, size]) => veil(toImage(tree('bush', C.leafDeep, sd, size)), '#12161a', 0.5)),
+    front: [[31, 2.5], [32, 3.1], [33, 2]].map(([sd, size]) => veil(toImage(tree('bush', land.leaves.leafDeep, sd, size)), '#12161a', 0.5)),
     through,
-    rocks: [rock(1, 1.2), rock(2, 1.7), rock(3, 0.9), rock(4, 2.6), rock(5, 2.1)].map(toImage),
+    rocks: [rock(1, 1.2), rock(2, 1.7), rock(3, 0.9), rock(4, 2.6), rock(5, 2.1)].map(flatImg),
     cottages: houses,
-    windmill: lit(windmill()), lantern: lit(lantern()),
-    fence: toImage(fence(3)), haystack: toImage(haystack()), stump: toImage(stump()), log: toImage(log()),
-    reeds: [1, 2, 3].map((s) => toImage(reeds(s))),
+    lantern: lit(lantern()),
+    fence: flatImg(fence(3)), haystack: flatImg(haystack()), stump: flatImg(stump()), log: flatImg(log()),
+    reeds: [1, 2, 3].map((s) => flatImg(reeds(s))),
   };
 }
 
@@ -123,6 +136,8 @@ export type Site = {
   distAt: (x: number, y: number) => number;
   /** HUD areas to keep buildings out of */
   avoid: Rect[];
+  /** the wave panel at the top; buildings keep out of it while there is room elsewhere */
+  panel: Rect;
 };
 
 const hits = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -135,6 +150,9 @@ export function plantWorld(s: Site, art: Scenery): World {
   const castleBox: Rect = { x: gate.x - 114, y: gate.y - 150, w: 228, h: 156 };
   const bodies: Rect[] = spots.map((p) => ({ x: p.x - 20, y: p.y - 56, w: 40, h: 66 }));
 
+  /** where defenders stand; a building may rise behind them but never cover this */
+  const feet: Rect[] = spots.map((p) => ({ x: p.x - 20, y: p.y - 14, w: 40, h: 24 }));
+
   const roadClear = (b: Rect, pad: number) => {
     for (let y = b.y; y <= b.y + b.h; y += 6) for (let x = b.x; x <= b.x + b.w; x += 6) if (distAt(x, y) < roadHalf + pad) return false;
     return true;
@@ -143,16 +161,18 @@ export function plantWorld(s: Site, art: Scenery): World {
    * Best of many random tries for a building-sized thing standing at its bottom centre.
    * `crop` is the share of its width that may run off the side of the screen;
    * `tall` is its height including moving parts, which stay on screen.
+   * `loose` lets it stand behind defenders and the wave panel, for days with little room.
    */
-  const site = (w: number, h: number, near: Pt | null, want: (p: Pt) => number = () => 0, crop = 0, tall = h): Pt | null => {
+  const site = (w: number, h: number, near: Pt | null, want: (p: Pt) => number = () => 0, crop = 0, tall = h, loose = false): Pt | null => {
     let best: Pt | null = null, bestScore = -Infinity;
     for (let k = 0; k < 1400; k++) {
       const lo = w * (0.5 - crop) + 3;
       const p = { x: Math.round(lo + r() * (W - lo * 2)), y: Math.round(groundTop + 16 + r() * (H - groundTop - 22)) };
       const b = { x: p.x - w / 2, y: p.y - h, w, h: h + 4 };
-      if (p.y < tall || hits(b, castleBox) || bodies.some((q) => hits(b, q)) || taken.some((q) => hits(b, q)) || s.avoid.some((q) => hits(b, q)) || !roadClear(b, 5)) continue;
+      if (p.y < tall || hits(b, castleBox) || (loose ? feet : bodies).some((q) => hits(b, q)) || taken.some((q) => hits(b, q)) || (loose ? s.avoid : [...s.avoid, s.panel]).some((q) => hits(b, q)) || !roadClear(b, 5)) continue;
       const cut = Math.max(0, w / 2 - p.x, p.x + w / 2 - W);
-      const score = want(p) + r() * 20 - cut * 1.5 - (near ? Math.hypot(p.x - near.x, (p.y - near.y) * 1.4) * 0.5 : 0);
+      const behind = loose ? bodies.filter((q) => hits(b, q)).length * 40 : 0;
+      const score = want(p) - behind + r() * 20 - cut * 1.5 - (near ? Math.hypot(p.x - near.x, (p.y - near.y) * 1.4) * 0.5 : 0);
       if (score > bestScore) { bestScore = score; best = p; }
     }
     if (best) taken.push({ x: best.x - w / 2 - 3, y: best.y - h * 0.8, w: w + 6, h: h * 0.8 + 6 });
@@ -167,11 +187,13 @@ export function plantWorld(s: Site, art: Scenery): World {
   };
 
   // --- a hamlet: windmill, cottages, a pasture; and a pond in another clearing
-  const mill = site(86, 120, null, undefined, 0.2, 136);
-  if (mill) place(mill, art.windmill.img, 'windmill', art.windmill, 0.36, 62);
+  const lm = art.landmark, turning = art.land.landmark === 'windmill'; // sails need room beyond the picture
+  const [lw, lh, lt] = turning ? [86, 120, 136] : [lm.w * 0.94, lm.h * 0.95, lm.h + 4];
+  const mill = site(lw, lh, null, undefined, 0.2, lt) ?? site(lw, lh, null, undefined, 0.2, lt, true) ?? site(lw, lh, null, undefined, 0.42, lm.h - 10, true);
+  if (mill) place(mill, lm.img, turning ? 'windmill' : 'thing', lm, 0.36, 62);
   let home = mill;
-  for (const c of art.cottages) {
-    const p = site(c.w * 0.92, c.h * 0.95, home, undefined, 0.24);
+  for (const [k, c] of art.cottages.entries()) {
+    const p = site(c.w * 0.92, c.h * 0.95, home, undefined, 0.24) ?? (k ? null : site(c.w * 0.92, c.h * 0.95, home, undefined, 0.24, c.h, true));
     if (p) { place(p, c.img, 'cottage', c, 0.42, 44); home ??= p; }
   }
   const pasture = site(PASTURE.w, PASTURE.h, home, undefined, 0.25);
@@ -179,6 +201,8 @@ export function plantWorld(s: Site, art: Scenery): World {
     place({ x: pasture.x + 28, y: pasture.y - 24 }, art.haystack);
     place({ x: pasture.x - 20, y: pasture.y - 28 }, art.fence, 'thing', undefined, 0);
   }
+  const yards: Rect[] = [];
+  for (let k = 0; k < (art.land.season === 'summer' ? 0 : 2); k++) { const p = site(art.yard.width + 4, art.yard.height + 4, home); if (p) { place(p, art.yard); yards.push({ x: p.x - art.yard.width / 2, y: p.y - art.yard.height, w: art.yard.width, h: art.yard.height }); } }
   const away = (p: Pt) => (home ? Math.min(160, Math.hypot(p.x - home.x, p.y - home.y)) : 0);
   for (const [rx, ry] of [[54, 21], [40, 16], [26, 11]]) {
     const p = site(rx * 2 + 14, ry * 2 + 14, null, away);
@@ -207,7 +231,7 @@ export function plantWorld(s: Site, art: Scenery): World {
     const p = { x: Math.round(a.x - ((b.y - a.y) / len) * side * (roadHalf + 7)), y: Math.round(a.y + ((b.x - a.x) / len) * side * (roadHalf + 7)) };
     if (p.x < 6 || p.y < groundTop || p.x > W - 6 || p.y > H - 4 || distAt(p.x, p.y) < roadHalf + 4) continue;
     const post = { x: p.x - 8, y: p.y - 44, w: 16, h: 46 };
-    if (bodies.some((q) => hits(post, q)) || hits({ x: p.x - 4, y: p.y - 6, w: 8, h: 6 }, castleBox)) continue;
+    if (bodies.some((q) => hits(post, q)) || yards.some((q) => hits(post, q)) || hits({ x: p.x - 4, y: p.y - 6, w: 8, h: 6 }, castleBox)) continue;
     along = 0;
     place(p, art.lantern.img, 'lantern', art.lantern, 0.12, 22);
     taken.push(post);
@@ -224,9 +248,10 @@ export function plantWorld(s: Site, art: Scenery): World {
       && pondAt(ponds, x, y, 0) >= 1.9 && !ponds.some((q) => hits(b, { x: q.x - q.rx, y: q.y - q.ry, w: q.rx * 2, h: q.ry * 2 }));
   };
   const plant = (t: TreeArt, x: number, y: number) => {
+    if (t.kind === 'bare' && y > H - 2) return; // without its trunk it is only a tangle of twigs
     trees.push({ x, y });
     const a = air(y);
-    props.push({ x, y, imgs: a ? t.imgs.map((q) => art.through(q, a, s.haze)) : t.imgs, phase: x * 0.02 + r() * 0.6, kind: 'tree' });
+    props.push({ x, y, imgs: a ? t.imgs.map((q) => art.through(q, a, s.haze)) : t.imgs, phase: x * 0.02 + r() * 0.6, kind: 'tree', sheds: art.land.season !== 'spring' || t.accent });
     if (t.kind === 'bush') { shadows.push({ x: x + t.w * 0.12, y: y - 1, rx: t.w * 0.5, ry: t.w * 0.17, dx: 5, dy: 1 }); return; }
     const reach = t.h * 0.42; // trunk, then the crown's own shade further off
     shadows.push({ x: x + 1, y, rx: Math.max(2, t.w * 0.07), ry: 2, dx: reach, dy: reach * 0.2 });
@@ -235,9 +260,9 @@ export function plantWorld(s: Site, art: Scenery): World {
   };
   // full-grown trees need a lot of room, so they choose their places first
   const grown = art.trees.filter((t) => t.h > 84), want = Math.round((W * (H - groundTop)) / 14000);
+  const accent = art.land.accent;
   for (let k = 0; k < 500 && trees.length < want; k++) {
-    const t = grown[Math.floor(r() * grown.length)], x = Math.round(r() * W), y = Math.round(groundTop + 6 + r() * (H + 40 - groundTop));
-    if (t.leaf === 'leafAutumn' && r() < 0.7) continue;
+    const odd = r() < accent, pool = grown.filter((q) => q.accent === odd), t = pool[Math.floor(r() * pool.length)], x = Math.round(r() * W), y = Math.round(groundTop + 6 + r() * (H + 40 - groundTop));
     if (airAt(y, groundTop, H) > 0.5 && t.h > 105) continue; // distance shrinks trees
     if (fits(t, x, y) && !trees.some((q) => Math.hypot(q.x - x, (q.y - y) * 1.4) < 30)) plant(t, x, y);
   }
@@ -252,8 +277,8 @@ export function plantWorld(s: Site, art: Scenery): World {
     const bushy = r() < (inGrove ? 0.16 : 0.3);
     const sp = species(x / 60, y / 50);
     const pool = art.trees.filter((t) =>
-      bushy ? t.kind === 'bush' && (t.leaf !== 'leafAutumn' || pickRoll < 0.15)
-        : t.kind !== 'bush' && (pickRoll < 0.03 ? t.leaf === 'leafAutumn' : t.leaf !== 'leafAutumn' && (sp < 0.52 ? t.kind === 'pine' : t.kind !== 'pine')));
+      bushy ? t.kind === 'bush' && (!t.accent || pickRoll < 0.12 + accent)
+        : t.kind !== 'bush' && (pickRoll < accent ? t.accent : !t.accent && (sp < (art.land.bare ? 0.7 : 0.52) ? t.kind === 'pine' : t.kind !== 'pine')));
     // a full-grown tree if it fits, otherwise the tallest young one that does
     const first = pool[Math.floor(r() * pool.length)];
     const t = fits(first, x, y) ? first : pool.filter((q) => q.h < first.h).sort((a, b) => b.h - a.h).find((q) => fits(q, x, y));
@@ -286,7 +311,7 @@ export function plantWorld(s: Site, art: Scenery): World {
     if (!roadClear(b, 3) || hits(b, castleBox) || taken.some((q) => hits(b, q)) || bodies.some((q) => hits(b, q)) || pondAt(ponds, p.x, p.y, 0) < 1.7) continue;
     place(p, img);
   }
-  for (let k = 0; k < 40 && meadows.length < 7; k++) {
+  for (let k = 0; k < 40 && meadows.length < (art.land.flowers.length ? 7 : 0); k++) {
     const p = { x: r() * W, y: groundTop + 25 + r() * (H - groundTop - 25), r: 14 + r() * 16 };
     if (hits({ x: p.x - 6, y: p.y - 6, w: 12, h: 12 }, castleBox) || trees.filter((q) => Math.hypot(q.x - p.x, q.y - p.y) < p.r).length > 1) continue;
     meadows.push(p);

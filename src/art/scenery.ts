@@ -245,9 +245,11 @@ export const CASTLE = { w: 220, h: 196, anchorY: 206, climb: 40, frames: 4 };
 /** Everything that never moves, painted once: the walls, and the greenery in front of them. */
 type Still = { walls: LitCanvas; front: LitCanvas };
 let still: Still | null = null;
-/** Paint the parts that never move ahead of time, yielding between towers. */
-export function* prepareCastle(): Generator<void, void> {
-  still ??= yield* stonework();
+type Dress = (pc: LitCanvas) => LitCanvas;
+/** Paint the parts that never move ahead of time, yielding between towers. `dress` puts them in the day's season. */
+export function* prepareCastle(dress: Dress = (pc) => pc): Generator<void, void> {
+  const s = yield* stonework();
+  still = { walls: dress(s.walls), front: dress(s.front) };
 }
 
 /** The keep on its hill. Its 5 banners show the tries left today. */

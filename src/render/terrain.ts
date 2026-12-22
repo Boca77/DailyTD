@@ -4,6 +4,7 @@
 import { PixelCanvas, fbm, grain, hexToRgba, makeNoise, rng, type Ramp } from '../art/pixel';
 import { C } from '../art/palette';
 import { cragTone, flower, grassTuft, leafMass, mushroom } from '../art/foliage';
+import type { Land } from '../art/lands';
 import type { Pt } from '../game/layout';
 
 type RGB = [number, number, number];
@@ -28,6 +29,7 @@ export type TerrainInput = {
   flat: { x: number; y: number; w: number; h: number }[];
   /** colour of the air in the distance */
   haze: string;
+  land: Land;
 };
 
 /** A pool of shade, or with `dx`/`dy` a long one swept away from the sun. */
@@ -38,11 +40,11 @@ export const airAt = (y: number, groundTop: number, H: number): number => Math.m
 
 /** Paints the ground. Yields between strips so the page can breathe. */
 export function* paintTerrain(inp: TerrainInput, dist: Float32Array): Generator<void, ImageData> {
-  const { W, H, seed, groundTop, roadHalf } = inp;
+  const { W, H, seed, groundTop, roadHalf, land } = inp;
   const img = new ImageData(W, H);
   const data = img.data;
   const n1 = makeNoise(seed), n2 = makeNoise(seed + 11), n3 = makeNoise(seed + 23);
-  const grass = rampRGB(C.grass), dirt = rampRGB(C.dirt), cobble = rampRGB(C.cobble), water = rampRGB(C.water);
+  const grass = rampRGB(land.grass), dirt = rampRGB(land.dirt), cobble = rampRGB(C.cobble), water = rampRGB(land.water);
 
   const put = (i: number, ramp: RGB[], t: number, x: number, y: number) => {
     const n = ramp.length;
@@ -131,7 +133,7 @@ export function* paintTerrain(inp: TerrainInput, dist: Float32Array): Generator<
       x0 = Math.min(x0, x); x1 = Math.max(x1, x);
       for (const m of [x > 0 ? q - 1 : -1, x < W - 1 ? q + 1 : -1, q - W, q + W]) if (m >= 0 && m < W * H && ledge[m] && !seen[m]) { seen[m] = 1; part.push(m); }
     }
-    if (x1 - x0 < 22) for (const q of part) ledge[q] = 0;
+    if (x1 - x0 < 34) for (const q of part) ledge[q] = 0;
   }
   yield;
   const crag = cragTone(seed + 3), rockRGB = rampRGB(C.crag), air = hexToRgba(inp.haze);
@@ -155,6 +157,7 @@ export function* paintTerrain(inp: TerrainInput, dist: Float32Array): Generator<
           let t = 0.62 - Math.max(0, inPond - 0.55) * 0.7 + (n3(x * 0.12, y * 0.5) - 0.5) * 0.2;
           if (pondAt(inp.ponds, x, y - 4, 0) > 1) { put(i, dirt, 0.66 + (n3(x * 0.8, y) - 0.5) * 0.4, x, y); continue; } // the far bank drops to the water
           if (pondAt(inp.ponds, x, y - 8, 0) > 1) t = 0.86;
+          if (land.snow) t = 0.24 + (low - 0.5) * 0.3 + (n2(x / 13, y / 2.4) > 0.68 ? -0.2 : 0) + (Math.abs(n2(x / 15 + 60, y / 7) - 0.5) < 0.012 ? 0.34 : 0); // ice, swept snow, cracks
           put(i, water, t, x, y);
         } else if (inPond < 1.13) put(i, dirt, 0.42 + (n3(x, y) - 0.5) * 0.3, x, y);
         else put(i, grass, 0.62 + (n3(x, y) - 0.5) * 0.2, x, y);
@@ -170,7 +173,8 @@ export function* paintTerrain(inp: TerrainInput, dist: Float32Array): Generator<
         if (rim < 2) t += 0.22; // worn edge
         const rut = Math.abs(d - roadHalf * 0.45);
         if (rut < 1.1 && n3(x * 0.4, y * 0.4) > 0.3) t += 0.1;
-        put(i, dirt, t, x, y);
+        const drift = land.snow && rim < 1.5 + n3(x / 7, y / 5) * 6.5 && n3(x / 3, y / 2.4) > 0.3; // snow blown in from the verge
+        if (drift) put(i, grass, 0.26 + shade[i] + (rim < 2 ? 0.05 : 0.14), x, y); else put(i, dirt, t, x, y);
       } else {
         let t = 0.36 + (low - 0.5) * 0.75 + (patch > 0.6 ? -0.08 : patch < 0.32 ? 0.12 : 0) + edge + shade[i] + near;
         t += Math.max(-0.2, Math.min(0.26, (at(swell, x, y) - at(swell, x + 7, y + 7)) * -2.6)); // slopes facing the sun are bright
@@ -186,7 +190,7 @@ export function* paintTerrain(inp: TerrainInput, dist: Float32Array): Generator<
         else if (q < 0) t -= 0.2; // the lip catches the sun
         if (d < roadHalf + edgeNoise + 2.5) t += 0.26; // grass shadowed by the road bank
         const blade = n3(x * 0.9, y * 0.55);
-        if (blade > 0.72) t -= 0.13; else if (blade < 0.26) t += 0.15;
+        if (blade > 0.72) t -= land.snow ? 0.05 : 0.13; else if (blade < 0.26) t += land.snow ? 0.06 : 0.15;
         put(i, grass, t, x, y);
       }
     }
@@ -224,16 +228,16 @@ export function* paintTerrain(inp: TerrainInput, dist: Float32Array): Generator<
       data[o] = px[s]; data[o + 1] = px[s + 1]; data[o + 2] = px[s + 2];
     }
   };
-  const tufts = Array.from({ length: 8 }, (_, i) => grassTuft(i + seed));
-  const darkTufts = Array.from({ length: 4 }, (_, i) => grassTuft(i + seed + 50, C.leafPine));
+  const tufts = Array.from({ length: 8 }, (_, i) => grassTuft(i + seed, land.snow ? C.thatch : land.grass));
+  const darkTufts = Array.from({ length: 4 }, (_, i) => grassTuft(i + seed + 50, land.leaves.leafPine));
   // low scrub hugging the ground: dark hollows with lit sprigs
   const scrub = Array.from({ length: 12 }, (_, i) => {
     const w = 12 + (i % 4) * 5, h = 8 + (i % 3) * 2, pc = new PixelCanvas(w, h);
     const n = 2 + (i % 4);
-    leafMass(pc, Array.from({ length: n }, (_, k) => ({ x: 4 + ((w - 8) * k) / (n - 1), y: h * 0.55 + ((k * 7 + i) % 3) - 1, r: 3 + ((k + i) % 3) * 0.7 })), i % 3 ? C.leafGreen : C.leafDeep, seed + i, { density: 1.1, light: 0.2 });
+    leafMass(pc, Array.from({ length: n }, (_, k) => ({ x: 4 + ((w - 8) * k) / (n - 1), y: h * 0.55 + ((k * 7 + i) % 3) - 1, r: 3 + ((k + i) % 3) * 0.7 })), i % 3 ? land.leaves.leafGreen : land.leaves.leafDeep, seed + i, { density: 1.1, light: 0.2 });
     return pc;
   });
-  const flowers = Array.from({ length: 6 }, (_, i) => flower(i + seed));
+  const flowers = land.snow ? [] : Array.from({ length: 6 }, (_, i) => flower(i + seed, land.flowers));
   const shrooms = Array.from({ length: 3 }, (_, i) => mushroom(i + seed));
   const thicket = makeNoise(seed + 71);
   for (let k = 0; k < (W * (H - groundTop)) / 210; k++) {
@@ -254,10 +258,21 @@ export function* paintTerrain(inp: TerrainInput, dist: Float32Array): Generator<
     const roll = r();
     const clump = fbm(n2, x / 50, y / 50, 2);
     if (roll < 0.8) blit((clump > 0.5 ? darkTufts : tufts)[Math.floor(r() * (clump > 0.5 ? darkTufts : tufts).length)], x, y);
+    else if (land.snow) continue;
     else if (roll < 0.92 && clump > 0.45) {
       // flowers come in small patches
       for (let f = 0; f < 3; f++) blit(flowers[Math.floor(r() * flowers.length)], x + Math.floor(r() * 10 - 5), y + Math.floor(r() * 6 - 3));
     } else if (roll > 0.996) blit(shrooms[Math.floor(r() * shrooms.length)], x, y);
+  }
+  // fallen leaves gather under the trees
+  if (land.litter.length) for (const s of inp.shadows) {
+    if (!s.dx || s.rx > 60) continue;
+    for (let k = 0; k < 10 + s.rx * 0.7; k++) {
+      const a = r() * Math.PI * 2, q = Math.sqrt(r()) * (12 + s.rx), x = Math.floor(s.x + Math.cos(a) * q), y = Math.floor(s.y + Math.sin(a) * q * 0.45);
+      if (x < 0 || y < groundTop + 4 || x >= W - 1 || y >= H || pondAt(inp.ponds, x, y, 0) < 1.2 || dist[y * W + x] < roadHalf * r()) continue;
+      const [cr, cg, cb] = hexToRgba(land.litter[Math.floor(r() * land.litter.length)]);
+      for (let d = 0; d < (r() < 0.5 ? 2 : 1); d++) { const o = (y * W + x + d) * 4; data[o] = cr; data[o + 1] = cg; data[o + 2] = cb; }
+    }
   }
   for (const m of inp.meadows) {
     for (let k = 0; k < m.r * m.r * 0.05; k++) {

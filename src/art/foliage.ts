@@ -54,10 +54,38 @@ function trunk(pc: LitCanvas, cx: number, top: number, bottom: number, w: number
   }
 }
 
-export type TreeKind = 'oak' | 'pine' | 'bush' | 'tall';
+export type TreeKind = 'oak' | 'pine' | 'bush' | 'tall' | 'bare';
+
+/** A leafless tree, twigs and all, with snow lying along its boughs. `ramp` gives the snow. */
+function bare(ramp: Ramp, seed: number, u: number): LitCanvas {
+  const r = rng(seed), edge = makeNoise(seed + 2), w = Math.round(62 * u), h = Math.round(72 * u), pc = new LitCanvas(w, h);
+  const bough = (x: number, y: number, a: number, len: number, thick: number): void => {
+    const bend = (r() - 0.5) * 0.05;
+    for (let k = 0; k < len; k++) {
+      if (Math.hypot((x - w / 2) / (w * 0.47), (y - h * 0.36) / (h * 0.35)) > 1 - edge(a * 3, len) * 0.22 && y < h * 0.6) return; // a rounded, ragged crown
+      x += Math.cos(a); y += Math.sin(a); a += bend + (r() - 0.5) * 0.16;
+      const q = thick * (1 - (k / len) * 0.4);
+      if (q < 1.2) pc.set(x, y, C.bark[r() < 0.3 ? 2 : 3]);
+      else for (let i = 0; i < q; i++) pc.set(x - q / 2 + i, y, ditherPick(C.bark, 0.24 + (i / q) * 0.6, x + i, y, 0.4));
+    }
+    if (len < 4) return;
+    const n = thick > 2.4 ? 3 : 2;
+    for (let k = 0; k < n; k++) {
+      let b = a + (k / (n - 1) - 0.5) * (0.95 + r() * 0.5) + (r() - 0.5) * 0.3;
+      b += (-Math.PI / 2 - b) * 0.07; // twigs reach up
+      bough(x, y, b, len * (0.62 + r() * 0.16), thick * 0.64);
+    }
+  };
+  trunk(pc, w / 2, Math.round(h * 0.56), h - 2, 5.6 * u, seed);
+  for (const [a, len] of [[-2.4, 12], [-1.85, 13], [-1.35, 13], [-0.75, 12]]) bough(w / 2, h * (0.6 + r() * 0.03), a, len * u, 3.6 * u);
+  const src = pc.data.slice();
+  for (let y = 1; y < h * 0.8; y++) for (let x = 0; x < w; x++) if (src[y * w + x] && !src[(y - 1) * w + x] && r() < 0.5) pc.set(x, y, ramp[r() < 0.6 ? 0 : 1]);
+  return pc;
+}
 
 export function tree(kind: TreeKind, ramp: Ramp, seed: number, size = 1): LitCanvas {
   const r = rng(seed), u = size;
+  if (kind === 'bare') return bare(ramp, seed, u);
   if (kind === 'pine') {
     // a dark, ragged spire; only the left tips of its boughs catch light
     const w = Math.round(32 * u), h = Math.round(72 * u);
@@ -177,10 +205,10 @@ export function grassTuft(seed: number, ramp: Ramp = C.grass): LitCanvas {
   return pc;
 }
 
-export function flower(seed: number): LitCanvas {
+export function flower(seed: number, petals: readonly string[] = [C.bone[1], C.gold[1], C.bone[2], C.cloth[1]]): LitCanvas {
   const r = rng(seed);
   const pc = new LitCanvas(5, 6);
-  const petal = [C.bone[1], C.gold[1], C.bone[2], C.cloth[1]][Math.floor(r() * 4)];
+  const petal = petals[Math.floor(r() * petals.length)];
   pc.set(2, 3, C.grass[2]); pc.set(2, 4, C.grass[4]);
   pc.set(2, 2, petal); if (r() < 0.4) pc.set(1, 1, petal);
   return pc;

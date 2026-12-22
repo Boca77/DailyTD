@@ -138,7 +138,7 @@ export const COTTAGE = { w: 110, h: 99 };
 export const CHIMNEY = { x: 43, y: 2 };
 
 /** Windmill tower; the sails are drawn on top by `sails` at (hub.x, hub.y). */
-export function windmill(): LitCanvas {
+export function windmill(cap: Ramp = C.wood): LitCanvas {
   const pc = new LitCanvas(70, 124);
   const cx = 35, T = 36, B = 118, foot = 90, deck = 72;
   const stain = makeNoise(61), half = (y: number) => 13.5 + ((y - T) / (B - T)) ** 1.25 * 12;
@@ -160,7 +160,7 @@ export function windmill(): LitCanvas {
     if (y > 38 + bow) continue;
     const rim = y > 35 + bow, row = Math.floor(v / 4);
     const t = round(n) * 0.95 + (((v % 4) + 4) % 4 < 1 ? 0.2 : 0) + ((x + row * 3) % 5 === 0 ? 0.1 : 0) - Math.max(0, 0.3 - p) * 0.3;
-    pc.set(x, y, rim ? C.wood[5] : ditherPick(C.wood, t, x, y, 0.3));
+    pc.set(x, y, rim ? C.wood[5] : ditherPick(cap, t, x, y, 0.3));
   }
   // walkway around the waist, with its shadow below and a rail in front
   const dw = half(deck) + 7;

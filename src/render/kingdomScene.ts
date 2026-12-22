@@ -3,6 +3,7 @@
 // picks how the map is turned and zoomed; world.ts plants the scenery around it.
 
 import { HAZE } from '../art/palette';
+import { landFor, type Land } from '../art/lands';
 import { SPRITES, enemySprite, heroSprite } from '../art/index';
 import { rng } from '../art/pixel';
 import { arrow, iceShard } from '../art/projectiles';
@@ -39,15 +40,15 @@ const HEADINGS = 24;
 type Art = { anims: Map<string, Anim>; castles: Map<number, Anim>; scenery: Scenery; life: LifeArt; sails: Img[]; arrow: Img[]; ice: Img[] };
 let sharedArt: Art | null = null;
 /** Yields between pieces, so loading never holds the page up. */
-function* loadArt(): Generator<void, Art> {
-  if (sharedArt) return sharedArt;
-  yield* prepareCastle();
-  const scenery = yield* buildScenery();
+function* loadArt(land: Land): Generator<void, Art> {
+  if (sharedArt?.scenery.land.id === land.id) return sharedArt;
+  yield* prepareCastle((pc) => land.dress(pc));
+  const scenery = yield* buildScenery(land);
   yield;
   const turning: Img[] = [];
-  for (let f = 0; f < SAIL_FRAMES; f++) { turning.push(toImage(sails(f))); yield; }
-  return (sharedArt ??= {
-    anims: new Map(SPRITES.map((d) => [d.id, new Anim(d.draw, d.frames, d.frameMs, d.anchorY)])),
+  for (let f = 0; f < SAIL_FRAMES && land.landmark === 'windmill'; f++) { turning.push(toImage(sails(f))); yield; }
+  return (sharedArt = {
+    anims: sharedArt?.anims ?? new Map(SPRITES.map((d) => [d.id, new Anim(d.draw, d.frames, d.frameMs, d.anchorY)])),
     castles: new Map(), scenery, life: buildLifeArt(), sails: turning,
     arrow: rotations(arrow(), HEADINGS),
     ice: rotations(iceShard(), HEADINGS),
@@ -87,6 +88,7 @@ export class KingdomScene {
   private clouds: { x: number; y: number; v: number; img: Img }[] = [];
   private cloudShadows: { x: number; y: number; v: number; img: Img }[] = [];
   private motes: Mote[] = [];
+  private flakes: Mote[] = [];
   private lightDiscs = new Map<string, Img>();
   /** which way each unit looks; kept while it walks straight up or down the screen */
   private facing = new WeakMap<object, boolean>();
@@ -103,7 +105,7 @@ export class KingdomScene {
   private torchBuf = document.createElement('canvas');
   private torchCtx = this.torchBuf.getContext('2d')!;
 
-  constructor(private canvas: HTMLCanvasElement, private game: Game, public mood: Mood = 'day') {
+  constructor(private canvas: HTMLCanvasElement, private game: Game, public mood: Mood = 'day', private land: Land = landFor(1)) {
     this.ctx = canvas.getContext('2d', { alpha: false })!;
   }
 
@@ -115,7 +117,7 @@ export class KingdomScene {
   }
 
   private *load(): Generator<void, void> {
-    this.art = yield* loadArt();
+    this.art = yield* loadArt(this.land);
     yield* this.relayout();
   }
 
@@ -207,15 +209,15 @@ export class KingdomScene {
       { x: 0, y: 0, w: hudW, h: hudH }, { x: W - hudW, y: 0, w: hudW, h: hudH },
       { x: wide ? W - barW : (W - barW) / 2, y: H - barH, w: barW, h: barH },
     ];
-    this.world = plantWorld({ seed: L.seed, W, H, groundTop, haze: HAZE[this.mood], gate: this.gate, spots: this.spots, road, roadHalf: ROAD_HALF, distAt, avoid }, this.art.scenery);
+    this.world = plantWorld({ seed: L.seed, W, H, groundTop, haze: HAZE[this.mood], gate: this.gate, spots: this.spots, road, roadHalf: ROAD_HALF, distAt, avoid, panel: { x: W / 2 - 104 / scale, y: 0, w: 208 / scale, h: 80 / scale } }, this.art.scenery);
     yield;
     const { ponds, meadows, shadows } = this.world;
-    this.life = new Life(this.art.life, this.world, W, H, groundTop, this.mood, L.seed, (x, y) => distAt(x, y) > ROAD_HALF + 8 && pondAt(ponds, x, y, 0) > 1.4);
+    this.life = new Life(this.art.life, this.world, W, H, groundTop, this.mood, this.land, L.seed, (x, y) => distAt(x, y) > ROAD_HALF + 8 && pondAt(ponds, x, y, 0) > 1.4);
 
     const ground = [...shadows, { x: this.gate.x + 8, y: this.gate.y - 14, rx: 112, ry: 12 }];
-    this.terrainImg = canvasFrom(yield* paintTerrain({ W, H, seed: L.seed, groundTop, road, roadHalf: ROAD_HALF, spots: this.spots, gate: this.gate, ponds, meadows, shadows: ground, flat: this.world.flat, haze: HAZE[this.mood] }, dist));
+    this.terrainImg = canvasFrom(yield* paintTerrain({ W, H, seed: L.seed, groundTop, road, roadHalf: ROAD_HALF, spots: this.spots, gate: this.gate, ponds, meadows, shadows: ground, flat: this.world.flat, haze: HAZE[this.mood], land: this.land }, dist));
     yield;
-    this.skyImg = paintSky(W, groundTop + 6, this.mood, L.seed);
+    this.skyImg = paintSky(W, groundTop + 6, this.mood, L.seed, this.land);
     yield;
     this.shaftImg = this.paintShafts();
     this.fogImg = this.paintFog();
@@ -234,6 +236,10 @@ export class KingdomScene {
     this.motes = Array.from({ length: Math.min(60, Math.round((W * H) / 7000)) }, () => ({
       x: r() * W, y: groundTop + r() * (H - groundTop), vx: (r() - 0.5) * 4, vy: -1 - r() * 3, phase: r() * 6.28,
     }));
+    this.flakes = !this.land.snow ? [] : Array.from({ length: Math.min(170, Math.round((W * H) / 1700)) }, () => ({
+      x: r() * W, y: r() * H, vx: -5 - r() * 5, vy: 13 + r() * 15, phase: r() * 6.28,
+    }));
+    if (this.land.snow) this.motes = []; // no fireflies or pollen in the cold
     this.castleAnim(this.triesLeft).frame(0);
     yield;
     // the old picture stays up until the new one is ready
@@ -343,6 +349,12 @@ export class KingdomScene {
       m.x += ((m.vx + Math.sin(t / 900 + m.phase) * 3) * dt) / 1000;
       m.y += (m.vy * dt) / 1000;
       if (m.y < this.groundTop) { m.y = H; m.x = Math.random() * W; }
+    }
+    for (const f of this.flakes) {
+      f.x += ((f.vx + Math.sin(t / 700 + f.phase) * 7) * dt) / 1000;
+      f.y += (f.vy * dt) / 1000;
+      if (f.y > H) { f.y = -2; f.x = Math.random() * (W + 40); }
+      if (f.x < -2) f.x = W + 1;
     }
     this.life.update(dt, this.fx);
   }
@@ -730,6 +742,8 @@ export class KingdomScene {
       }
     }
     c.globalCompositeOperation = 'source-over';
+    c.fillStyle = mood === 'night' ? 'rgba(150,168,196,0.75)' : 'rgba(244,247,246,0.9)';
+    for (const f of this.flakes) c.fillRect(Math.round(f.x), Math.round(f.y), f.vy > 23 ? 2 : 1, f.vy > 23 ? 2 : 1);
     c.drawImage(this.vignetteImg, 0, 0);
   }
 }
